@@ -19,8 +19,10 @@ import {
   ChevronRight,
   TrendingUp,
   Vote,
+  Globe,
+  Loader2,
 } from 'lucide-react'
-import { pollDetailsApi, useUpdatePoll } from '#/hooks/dashboard.hook'
+import { pollDetailsApi, useUpdatePoll, useDeletePoll } from '#/hooks/dashboard.hook'
 import { toast } from '@heroui/react'
 import {socket} from "#/socket/socket.ts"
 import { useCurrentUser } from '#/lib/currentUser'
@@ -115,9 +117,13 @@ export interface DashboardSocketData {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleString('en-IN', {
-    day: '2-digit', month: 'short', year: 'numeric',
-    hour: '2-digit', minute: '2-digit',timeZone: 'UTC'
+  new Date(iso).toLocaleString('en-IN',  {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
   })
 
 const StatusBadge = ({ status }: { status: PollDetail['status'] }) => {
@@ -216,6 +222,7 @@ type Tab = 'overview' | 'questions' | 'answers'
 
 const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
   const [activeTab, setActiveTab] = useState<Tab>('overview')
+console.log("received poll data front=",poll);
 
   // --- Edit state (only for scheduled polls) ---
   const [editingQIdx, setEditingQIdx] = useState<number | null>(null)
@@ -224,19 +231,21 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
   const [liveData, setLiveData] = useState<LivePollResponse | null>(null)
   const [dashboardData, setDashboardData] = useState<DashboardSocketData | null>(null)
   const [isLiveLoading, setIsLiveLoading] = useState<boolean>(false)
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false)
 
   const updatePollMutation = useUpdatePoll()
+  const deletePollMutation = useDeletePoll()
   const { data: user } = useCurrentUser()
   const { data } = pollDetailsApi(poll?.id ?? '', {
     enabled: !!poll?.id && isOpen,
   })
 
-  // Sync questions when detail data arrives
+  // Sync questions when detail data arrives (avoid overwriting active edits)
   useEffect(() => {
-    if (data?.questions) {
+    if (isOpen && data?.questions && editingQIdx === null) {
       setLocalQuestions(JSON.parse(JSON.stringify(data.questions)))
     }
-  }, [data])
+  }, [data, isOpen, editingQIdx])
 
   // Reset edit state when modal closes
   useEffect(() => {
@@ -247,6 +256,7 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
       setLiveData(null)
       setDashboardData(null)
       setIsLiveLoading(false)
+      setShowDeleteConfirm(false)
     }
   }, [isOpen])
 
@@ -318,10 +328,18 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
 
   // Keyboard close + body scroll lock
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deletePollMutation.isPending) {
+        if (showDeleteConfirm) {
+          setShowDeleteConfirm(false)
+          return
+        }
+        onClose()
+      }
+    }
     if (isOpen) document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [isOpen, onClose])
+  }, [isOpen, onClose, deletePollMutation.isPending, showDeleteConfirm])
 
   useEffect(() => {
     document.body.style.overflow = isOpen ? 'hidden' : ''
@@ -553,9 +571,58 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
     )
   }
 
+  const isPublished = Boolean(liveData?.isPublished ?? data?.poll?.isPublished)
+
+  const handlePublishResults = () => {
+    if (isPublished || updatePollMutation.isPending || deletePollMutation.isPending) return
+    updatePollMutation.mutate(
+      {
+        pollId: poll.id,
+        data: { isPublished: true },
+      },
+      {
+        onSuccess: (resData: any) => {
+          toast.success('Poll results published successfully')
+          setLiveData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  isPublished: Boolean(resData?.isPublished ?? true),
+                  canViewResults: true,
+                }
+              : prev,
+          )
+          socket.emit('get_poll_results', {
+            pollId: poll.id,
+            user: user?.user?.id,
+          })
+        },
+        onError: (err: any) => {
+          const errMsg = err?.response?.data?.message || err?.message || 'Failed to publish results'
+          toast.danger(errMsg)
+        },
+      },
+    )
+  }
+
+  const handleDeletePoll = () => {
+    if (deletePollMutation.isPending) return
+    deletePollMutation.mutate(poll.id, {
+      onSuccess: (resData: any) => {
+        toast.success(resData?.message || 'Poll deleted successfully')
+        setShowDeleteConfirm(false)
+        onClose()
+      },
+      onError: (err: any) => {
+        const errMsg = err?.response?.data?.message || err?.message || 'Failed to delete poll'
+        toast.danger(errMsg)
+      },
+    })
+  }
+
   // ── Tab content ────────────────────────────────────────────────────────────
 
-  const OverviewTab = () => (
+  const renderOverviewTab = () => (
     <div className="space-y-5">
       {/* Stats grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -616,19 +683,9 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
           {
             icon: <CheckCircle2 size={14} />,
             label: 'Published',
-            value: (liveData?.isPublished ?? data?.poll?.isPublished)
+            value: isPublished
               ? <span className="text-green-600 dark:text-green-400 font-semibold">Yes</span>
               : <span className="text-slate-400">No</span>,
-          },
-          {
-            icon: <Calendar size={14} />,
-            label: 'Created',
-            value: fmtDate(poll.createdAt),
-          },
-          {
-            icon: <Clock size={14} />,
-            label: 'Expires',
-            value: fmtDate(poll.expiresAt),
           },
           ...(poll.startsAt
             ? [{
@@ -636,7 +693,15 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
                 label: 'Starts',
                 value: fmtDate(poll.startsAt),
               }]
-            : []),
+            : []), {
+            icon: <Clock size={14} />,
+            label: 'Expires',
+            value: fmtDate(poll.expiresAt),
+          },  {
+            icon: <Calendar size={14} />,
+            label: 'Created',
+            value: fmtDate(poll.createdAt),
+          },
         ].map(({ icon, label, value }, i) => (
           <div
             key={i}
@@ -650,10 +715,93 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
           </div>
         ))}
       </div>
+
+      {/* Actions */}
+      <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-800/50 p-4 space-y-3">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+          Actions
+        </p>
+
+        {showDeleteConfirm ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 p-3">
+            <p className="text-xs font-medium text-red-700 dark:text-red-300">
+              Delete this poll permanently? All questions and votes will be removed.
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                disabled={deletePollMutation.isPending}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-700 transition cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeletePoll}
+                disabled={deletePollMutation.isPending}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-600 hover:bg-red-700 text-white shadow-sm transition cursor-pointer disabled:opacity-60"
+              >
+                {deletePollMutation.isPending ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    Deleting...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 size={13} />
+                    Confirm Delete
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={handlePublishResults}
+              disabled={isPublished || updatePollMutation.isPending || deletePollMutation.isPending}
+              className={
+                isPublished
+                  ? 'inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 cursor-default'
+                  : 'inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition cursor-pointer disabled:opacity-60'
+              }
+            >
+              {updatePollMutation.isPending ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" />
+                  Publishing...
+                </>
+              ) : isPublished ? (
+                <>
+                  <CheckCircle2 size={14} />
+                  Results Published
+                </>
+              ) : (
+                <>
+                  <Globe size={14} />
+                  Publish Results
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowDeleteConfirm(true)}
+              disabled={updatePollMutation.isPending || deletePollMutation.isPending}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border border-red-200 dark:border-red-500/30 bg-red-50 hover:bg-red-100 dark:bg-red-500/10 dark:hover:bg-red-500/20 text-red-600 dark:text-red-400 transition cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 size={14} />
+              Delete Poll
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   )
 
-  const QuestionsTab = () => (
+  const renderQuestionsTab = () => (
     <div className="space-y-4">
       {/* edit message banner */}
       {canEdit && (
@@ -835,7 +983,7 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
     </div>
   )
 
-  const AnswersTab = () => {
+  const renderAnswersTab = () => {
     // Only show live data in AnswerTab section
     const liveQuestions = liveData?.questions || []
     const liveTotalVotesAcrossAll = liveQuestions.reduce((acc, q) => {
@@ -972,7 +1120,7 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+      onClick={(e) => { if (e.target === e.currentTarget && !deletePollMutation.isPending) onClose() }}
     >
       {/* Blurred backdrop */}
       <div className="absolute inset-0 bg-black/50 backdrop-blur-md" />
@@ -1009,7 +1157,8 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
             <button
               type="button"
               onClick={onClose}
-              className="shrink-0 flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-500 dark:text-zinc-400 transition cursor-pointer"
+              disabled={deletePollMutation.isPending}
+              className="shrink-0 flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-500 dark:text-zinc-400 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               aria-label="Close"
             >
               <X size={15} />
@@ -1022,7 +1171,10 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
               <button
                 key={t.key}
                 type="button"
-                onClick={() => setActiveTab(t.key)}
+                onClick={() => {
+                  setActiveTab(t.key)
+                  if (t.key !== 'overview') setShowDeleteConfirm(false)
+                }}
                 className={`
                   flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer
                   ${activeTab === t.key
@@ -1039,9 +1191,9 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
 
         {/* ── Scrollable body ── */}
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          {activeTab === 'overview'  && <OverviewTab />}
-          {activeTab === 'questions' && <QuestionsTab />}
-          {activeTab === 'answers'   && <AnswersTab />}
+          {activeTab === 'overview'  && renderOverviewTab()}
+          {activeTab === 'questions' && renderQuestionsTab()}
+          {activeTab === 'answers'   && renderAnswersTab()}
         </div>
 
         {/* ── Footer ── */}
@@ -1049,7 +1201,8 @@ const ViewPoll = ({ isOpen, onClose, poll }: ViewPollProps) => {
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 rounded-xl text-sm font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 transition cursor-pointer"
+            disabled={deletePollMutation.isPending}
+            className="px-5 py-2 rounded-xl text-sm font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Close
           </button>

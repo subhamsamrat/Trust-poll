@@ -5,6 +5,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { setStoredUser } from '../lib/currentUser.ts'
 import { useSocket } from '#/socket/socketProvider.tsx'
 
+
 //sign-up hook
 export function useSignupUser() {
   const navigate = useNavigate()
@@ -37,6 +38,14 @@ export function useLoginUser() {
       setStoredUser(user)
       queryClient.setQueryData(['currentUser'], user)
       socketClient.connect()
+      if (typeof window !== 'undefined') {
+        const storedRedirect = sessionStorage.getItem('redirectAfterLogin')
+        if (storedRedirect && storedRedirect.startsWith('/')) {
+          sessionStorage.removeItem('redirectAfterLogin')
+          window.location.assign(storedRedirect)
+          return
+        }
+      }
       navigate({
         to: '/dashboard',
       })

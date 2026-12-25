@@ -18,7 +18,7 @@ import { QRCodeSVG } from "qrcode.react"
 import { IoIosSearch } from "react-icons/io"
 import CreatePoll from "#/components/polls/createPoll"
 import ViewPoll, { type PollDetail } from "#/components/polls/viewPoll"
-import type { PollItem, ShareModalProps,Polls } from "#/types/dashboard.type"
+import type { PollItem, ShareModalProps } from "#/types/dashboard.type"
 import { useCurrentUser } from "#/lib/currentUser"
 import { useAllPollsApi } from "#/hooks/dashboard.hook"
 
@@ -46,8 +46,8 @@ function ShareModal({ poll, isOpen, onClose }: ShareModalProps) {
 
   const url =
     typeof window !== 'undefined'
-      ? `${window.location.origin}/answerPoll?id=${poll.id}`
-      : `https://trustpoll.app/answerPoll?id=${poll.id}`
+      ? `${window.location.origin}/answerPoll?id=${poll.id}&mode=${poll.responseMode}`
+      : `https://trustpoll.app/answerPoll?id=${poll.id}&mode=${poll.responseMode}`
 
   const copy = async () => {
     try {
@@ -221,17 +221,6 @@ export const getPollStatus = (
   return 'active'
 }
 
-const formatDate = (dateStr?: string | Date | null) => {
-  if (!dateStr) return ''
-  try {
-    const d = new Date(dateStr)
-    if (isNaN(d.getTime())) return String(dateStr)
-    return d.toISOString().split('T')[0]
-  } catch {
-    return String(dateStr)
-  }
-}
-
 // ─── Component ─────────────────────────────────────────────────────────────────
 
 const Lastsection = () => {
@@ -241,7 +230,8 @@ const Lastsection = () => {
 
   const { data: userAuth } = useCurrentUser()
   const { data, isLoading, isError, refetch } = useAllPollsApi()
-
+    console.log("raw polls data=",data);
+    
   // Transform backend API response into PollItem array
   // API returns: { id, title, responseMode, startsAt, expiresAt, createdAt, ... }
   // No "status" field — we derive it from startsAt & expiresAt
@@ -258,8 +248,8 @@ const Lastsection = () => {
         responseMode: (poll.responseMode as 'verified' | 'anonymous') || 'verified',
         totalVotes: poll.totalVotes ?? 0,
         startsAt:poll.startsAt,
-        createdAt: formatDate(poll.createdAt),
-        expiresAt: formatDate(poll.expiresAt),
+        createdAt: poll.createdAt,
+        expiresAt: poll.expiresAt,
       }
     })
   }, [data])
@@ -278,7 +268,11 @@ const Lastsection = () => {
   }
 
   const openView = (pollId: string) => {
+    console.log("polls data=",polls);
+    
     const found = polls.find((p) => p.id === pollId)
+    console.log("selected poll data=",found);
+    
     if (found) {
       setViewPoll({
         id: found.id,
@@ -510,7 +504,7 @@ const Lastsection = () => {
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-xs text-slate-500 dark:text-zinc-400">
-                        {poll.createdAt}
+                        {poll.createdAt.split('T')[0]}
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <button

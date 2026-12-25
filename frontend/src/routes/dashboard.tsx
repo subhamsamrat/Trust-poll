@@ -42,25 +42,38 @@ function RouteComponent() {
     topPerformingPolls: [],
     last5Polls: [],
   })
-  // 1. Auth Guard: Redirect unauthenticated visitors to login
+  // Subscribe to realtime dashboard updates
   useEffect(() => {
-    if (!socket.connected) {
+    const userId = user?.user?.id
+    if (!userId) return
+
+    const handleDashboard = (res: LiveData) => {
+      if (res) setLiveData(res)
+    }
+
+    const requestDashboard = () => {
+      socket.emit('dashboard', { userId })
+    }
+
+    socket.on('dashboard', handleDashboard)
+    socket.on('connect', requestDashboard)
+
+    if (socket.connected) {
+      requestDashboard()
+    } else {
       socket.connect()
     }
 
-    const handleDashboard = (res: any) => {
-      setLiveData(res)
-    }
-    
-    socket.on('dashboard', handleDashboard)
-    socket.emit('dashboard', {
-      userId: user?.user.id,
-    })
-
     return () => {
       socket.off('dashboard', handleDashboard)
+      socket.off('connect', requestDashboard)
     }
-  }, [user])
+  }, [user?.user?.id])
+
+  const totalPolls = Number(liveData.totalPolls) || 0
+  const publishedPolls = Number(liveData.publishedPolls) || 0
+  const publishedPercent =
+    totalPolls > 0 ? Math.min(100, Math.round((publishedPolls / totalPolls) * 100)) : 0
 
   return (
     <div>
@@ -80,7 +93,7 @@ function RouteComponent() {
       <section className="mt-4 sm:mt-6 px-4 sm:px-6">
         <div className="grid gap-4 sm:gap-6 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
           {/* Total Polls */}
-          <div className="group rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-zinc-900 p-5 sm:p-6 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl dark:hover:border-blue-500/30">
+          <div className="group rounded-3xl border border-slate-200 dark:border-white/10 bg-[#ffffcccd ] dark:bg-zinc-900 p-5 sm:p-6 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl dark:hover:border-blue-500/30">
             <div className="flex items-center justify-between">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-500">
                 <Vote size={24} />
@@ -156,7 +169,7 @@ function RouteComponent() {
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-500/15 text-orange-500">
                 <CheckCircle2 size={24} />
               </div>
-              <span className="text-xs font-semibold text-zinc-500">75%</span>
+              <span className="text-xs font-semibold text-zinc-500">{publishedPercent}%</span>
             </div>
             <div className="mt-5 sm:mt-6">
               <p className="text-sm text-zinc-500 dark:text-zinc-400">
@@ -165,8 +178,17 @@ function RouteComponent() {
               <h2 className="mt-1.5 sm:mt-2 text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white">
                 {liveData.publishedPolls.toString()}
               </h2>
-              <div className="mt-4 h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700">
-                <div className="h-full w-3/4 rounded-full bg-orange-500"></div>
+              <div
+                className="mt-4 h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700"
+                role="progressbar"
+                aria-valuenow={publishedPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className="h-full rounded-full bg-orange-500 transition-all duration-500"
+                  style={{ width: `${publishedPercent}%` }}
+                ></div>
               </div>
             </div>
           </div>

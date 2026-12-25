@@ -1,6 +1,8 @@
-import { useEffect } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useForm, useFieldArray } from 'react-hook-form'
-import { X, Plus, Trash2, ChevronDown, ListChecks } from 'lucide-react'
+import { X, Plus, Trash2, ChevronDown, ListChecks, Loader2, Info } from 'lucide-react'
+import { toast } from '@heroui/react'
+import { useCreatePollApi } from '#/hooks/dashboard.hook'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -72,14 +74,168 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
     remove: removeQuestion,
   } = useFieldArray({ control, name: 'questions' })
 
-  // Trap keyboard / close on Escape
+  const createPollApi = useCreatePollApi()
+  const isLoading = isSubmitting || createPollApi.isPending
+
+  const publishedInfoId = useId()
+  const infoTriggerRef = useRef<HTMLButtonElement>(null)
+  const infoPopoverRef = useRef<HTMLDivElement>(null)
+  const closeTimerRef = useRef<number | null>(null)
+  const [isInfoOpen, setIsInfoOpen] = useState(false)
+
+  const clearInfoCloseTimer = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }
+
+  const hasNativeInterestFor = () =>
+    typeof HTMLButtonElement !== 'undefined' && 'interestForElement' in HTMLButtonElement.prototype
+
+  const positionInfoFallback = () => {
+    const triggerEl = infoTriggerRef.current
+    const popoverEl = infoPopoverRef.current
+    if (!triggerEl || !popoverEl) return
+    if (typeof CSS !== 'undefined' && CSS.supports('position-area', 'block-start')) return
+
+    const triggerRect = triggerEl.getBoundingClientRect()
+    const tipRect = popoverEl.getBoundingClientRect()
+    const gap = 8
+    let top = triggerRect.top - tipRect.height - gap
+    if (top < 8) top = triggerRect.bottom + gap
+    const left = Math.min(
+      Math.max(8, triggerRect.left + triggerRect.width / 2 - tipRect.width / 2),
+      window.innerWidth - tipRect.width - 8,
+    )
+    popoverEl.style.inset = 'auto'
+    popoverEl.style.margin = '0'
+    popoverEl.style.top = `${Math.round(top)}px`
+    popoverEl.style.left = `${Math.round(left)}px`
+  }
+
+  const clearInfoFallbackPosition = () => {
+    const popoverEl = infoPopoverRef.current
+    if (!popoverEl) return
+    popoverEl.style.inset = ''
+    popoverEl.style.margin = ''
+    popoverEl.style.top = ''
+    popoverEl.style.left = ''
+  }
+
+  const openInfoPopover = () => {
+    if (hasNativeInterestFor()) return
+    clearInfoCloseTimer()
+    const popoverEl = infoPopoverRef.current
+    const triggerEl = infoTriggerRef.current
+    if (!popoverEl || typeof popoverEl.showPopover !== 'function') return
+    try {
+      if (popoverEl.matches(':popover-open')) return
+      popoverEl.showPopover(triggerEl ? { source: triggerEl } : undefined)
+      positionInfoFallback()
+    } catch {
+      try {
+        popoverEl.showPopover()
+        positionInfoFallback()
+      } catch {
+        // Ignore if popover cannot be shown
+      }
+    }
+  }
+
+  const scheduleCloseInfoPopover = () => {
+    if (hasNativeInterestFor()) return
+    clearInfoCloseTimer()
+    closeTimerRef.current = window.setTimeout(() => {
+      const popoverEl = infoPopoverRef.current
+      if (popoverEl && typeof popoverEl.hidePopover === 'function') {
+        try {
+          if (popoverEl.matches(':popover-open')) popoverEl.hidePopover()
+        } catch {
+          // Ignore if already closed
+        }
+      }
+      closeTimerRef.current = null
+    }, 150)
+  }
+
+  // Sync aria-expanded, handle popover="hint" fallback, and fallback positioning
+  useEffect(() => {
+    if (!isOpen) {
+      setIsInfoOpen(false)
+      return () => {
+        clearInfoCloseTimer()
+      }
+    }
+
+    const popoverEl = infoPopoverRef.current
+    if (!popoverEl) return
+
+    const probe = document.createElement('div')
+    probe.popover = 'hint'
+    const hintSupported = probe.popover === 'hint'
+
+    const handleBeforeToggle = (e: Event) => {
+      const toggleEvent = e as ToggleEvent
+      if (!hintSupported && toggleEvent.newState === 'open') {
+        popoverEl.popover = 'auto'
+      }
+    }
+
+    const handleToggle = (e: Event) => {
+      const toggleEvent = e as ToggleEvent
+      const open = toggleEvent.newState === 'open'
+      setIsInfoOpen(open)
+      if (open) {
+        positionInfoFallback()
+      } else {
+        clearInfoFallbackPosition()
+      }
+    }
+
+    const handleReposition = () => {
+      try {
+        if (popoverEl.matches(':popover-open')) positionInfoFallback()
+      } catch {
+        // Ignore if :popover-open is unsupported
+      }
+    }
+
+    popoverEl.addEventListener('beforetoggle', handleBeforeToggle, true)
+    popoverEl.addEventListener('toggle', handleToggle)
+    window.addEventListener('resize', handleReposition)
+    document.addEventListener('scroll', handleReposition, true)
+
+    return () => {
+      clearInfoCloseTimer()
+      popoverEl.removeEventListener('beforetoggle', handleBeforeToggle, true)
+      popoverEl.removeEventListener('toggle', handleToggle)
+      window.removeEventListener('resize', handleReposition)
+      document.removeEventListener('scroll', handleReposition, true)
+    }
+  }, [isOpen])
+
+  // Trap keyboard / close on Escape (dismiss tooltip first if open)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape' && !isLoading) {
+        const popoverEl = infoPopoverRef.current
+        if (popoverEl && typeof popoverEl.hidePopover === 'function') {
+          try {
+            if (popoverEl.matches(':popover-open')) {
+              popoverEl.hidePopover()
+              return
+            }
+          } catch {
+            // Ignore if :popover-open is unsupported
+          }
+        }
+        onClose()
+      }
     }
     if (isOpen) document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [isOpen, onClose])
+  }, [isOpen, isLoading, onClose])
 
   // Prevent body scroll when modal is open
   useEffect(() => {
@@ -88,6 +244,8 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
   }, [isOpen])
 
   const onSubmit = async (data: CreatePollFormValues) => {
+    console.log("raw Data=",data);
+    
     const payload = {
       title: data.title,
       creatorId,
@@ -95,16 +253,23 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
       responseMode: data.responseMode,
       ...(data.startsAt ? { startsAt: new Date(data.startsAt).toISOString() } : {}),
       expiresAt: new Date(data.expiresAt).toISOString(),
-      isPublished: data.isPublished,
+      isPublished: data.isPublished,  
       questions: data.questions.map((q) => ({
         question: q.question,
         options: q.options.map((o) => ({ text: o.text })),
       })),
     }
-    console.log('Create poll payload:', payload)
-    // TODO: wire to your API call here
-    reset()
-    onClose()
+    try {
+      console.log("payload=",payload);
+      
+      const res = await createPollApi.mutateAsync(payload)
+      
+      reset()
+      onClose()
+      toast.success(res?.message ? res.message : 'Poll created Successfully')
+    } catch {
+      
+    }
   }
 
   if (!isOpen) return null
@@ -113,7 +278,7 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
     /* Backdrop */
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+      onClick={(e) => { if (e.target === e.currentTarget && !isLoading) onClose() }}
     >
       {/* Blurred semi-transparent backdrop */}
       <div className="absolute inset-0 bg-black/50 backdrop-blur-md" />
@@ -143,7 +308,8 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-500 dark:text-zinc-400 transition cursor-pointer"
+            disabled={isLoading}
+            className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-500 dark:text-zinc-400 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             aria-label="Close"
           >
             <X size={16} />
@@ -159,7 +325,7 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
             </label>
             <input
               type="text"
-              placeholder="e.g. Programming Survey"
+              placeholder="Enter poll title"
               {...register('title', {
                 required: 'Title is required',
                 minLength: { value: 1, message: 'Title cannot be empty' },
@@ -264,24 +430,54 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
           {/* ── Toggles row ── */}
           <div className="flex flex-wrap gap-6">
             {/* isActive toggle */}
-            <label className="flex items-center gap-2.5 cursor-pointer group select-none">
+            {/* <label className="flex items-center gap-2.5 cursor-pointer group select-none">
               <div className="relative">
                 <input type="checkbox" {...register('isActive')} className="sr-only peer" />
                 <div className="w-10 h-6 rounded-full bg-slate-200 dark:bg-zinc-700 peer-checked:bg-blue-600 transition-colors" />
                 <div className="absolute left-1 top-1 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
               </div>
               <span className="text-sm font-medium text-slate-700 dark:text-zinc-300">Active</span>
-            </label>
+            </label> */}
 
             {/* isPublished toggle */}
-            <label className="flex items-center gap-2.5 cursor-pointer group select-none">
-              <div className="relative">
-                <input type="checkbox" {...register('isPublished')} className="sr-only peer" />
-                <div className="w-10 h-6 rounded-full bg-slate-200 dark:bg-zinc-700 peer-checked:bg-blue-600 transition-colors" />
-                <div className="absolute left-1 top-1 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-2.5 cursor-pointer group select-none">
+                <div className="relative">
+                  <input type="checkbox" {...register('isPublished')} className="sr-only peer" />
+                  <div className="w-10 h-6 rounded-full bg-slate-200 dark:bg-zinc-700 peer-checked:bg-blue-600 transition-colors" />
+                  <div className="absolute left-1 top-1 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
+                </div>
+                <span className="text-sm font-medium text-slate-700 dark:text-zinc-300">Published</span>
+              </label>
+
+              <button
+                ref={infoTriggerRef}
+                type="button"
+                aria-label="More about Published"
+                aria-expanded={isInfoOpen}
+                popoverTarget={publishedInfoId}
+                popoverTargetAction="show"
+                onMouseEnter={openInfoPopover}
+                onMouseLeave={scheduleCloseInfoPopover}
+                onFocus={openInfoPopover}
+                onBlur={scheduleCloseInfoPopover}
+                {...({ interestfor: publishedInfoId } as Record<string, string>)}
+                className="poll-info-trigger inline-flex h-5 w-5 items-center justify-center rounded-full text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:text-zinc-400 dark:hover:text-blue-400 dark:hover:bg-blue-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition cursor-pointer"
+              >
+                <Info size={14} aria-hidden="true" />
+              </button>
+              <div
+                ref={infoPopoverRef}
+                id={publishedInfoId}
+                role="tooltip"
+                popover="hint"
+                onMouseEnter={clearInfoCloseTimer}
+                onMouseLeave={scheduleCloseInfoPopover}
+                className="poll-info-tooltip w-max max-w-[240px] rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-xs font-medium leading-relaxed text-slate-700 dark:text-zinc-200 shadow-lg"
+              >
+                When Published is turned on, users can receive instant live results after submitting their vote.
               </div>
-              <span className="text-sm font-medium text-slate-700 dark:text-zinc-300">Published</span>
-            </label>
+            </div>
           </div>
 
           {/* ── Questions ── */}
@@ -323,16 +519,24 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
             <button
               type="button"
               onClick={onClose}
-              className="px-5 py-2.5 rounded-xl text-sm font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 transition cursor-pointer"
+              disabled={isLoading}
+              className="px-5 py-2.5 rounded-xl text-sm font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="px-5 py-2.5 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-700 active:scale-95 text-white shadow-sm transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              disabled={isLoading}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-700 active:scale-95 text-white shadow-sm transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              {isSubmitting ? 'Creating…' : 'Create Poll'}
+              {isLoading ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>Creating…</span>
+                </>
+              ) : (
+                'Create Poll'
+              )}
             </button>
           </div>
         </form>

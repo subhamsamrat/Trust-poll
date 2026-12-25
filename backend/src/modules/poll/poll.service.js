@@ -3,7 +3,7 @@ import { pollTable } from "../../common/config/models/poll.schema.js";
 import { questionTable } from "../../common/config/models/question.schema.js";
 import { optionTable } from "../../common/config/models/option.schema.js";
 import { visitorTable } from "../../common/config/models/visitor.schema.js";
-import { eq, and, inArray, ilike, lte, gte, lt } from "drizzle-orm";
+import { eq, and, inArray, ilike, lte, gte, lt, asc } from "drizzle-orm";
 import Api_error from "../../common/utils/Api_error.js";
 import { Generate_visitorId } from "../../common/utils/jwt.js";
 import { usersTable } from "../../common/config/models/auth.schema.js";
@@ -279,13 +279,19 @@ export const update_poll = async (pollId, user, body) => {
         `[Socket.io] Broadcasted results_published for poll ${pollId}`,
       );
     }
+  } catch (err) {
+    console.log("Socket emit error on poll update:", err.message);
+  }
+
+  // Always broadcast updated dashboard stats to creator's dashboard room
+  try {
     const io = getIO();
     if (io && user?.id) {
       const updatedDashboardData = await dashboard(user.id);
       io.to(dashboardRoom(user.id)).emit("dashboard", updatedDashboardData);
     }
   } catch (err) {
-    console.log("Socket emit error on poll update:", err.message);
+    console.log("Dashboard socket emit error on poll update:", err.message);
   }
 
   const updatedDetail = await get_poll_detail(pollId, { user });
@@ -300,8 +306,10 @@ export const update_poll = async (pollId, user, body) => {
 };
 
 //visit
-export const visit_poll = async (pollId, user) => {
-  const io=getIO();
+export const visit_poll = async (pollId, user, existingVisitorId = null) => {
+  const io = getIO();
+  console.log("POllID:", pollId, "user:", user);
+
   const [poll] = await db
     .select()
     .from(pollTable)
@@ -311,28 +319,49 @@ export const visit_poll = async (pollId, user) => {
   }
 
   if (poll.responseMode === "verified") {
-    if (!user) {
+    if (!user?.id) {
       throw Api_error.unauthorized("You need login to visit this poll");
     }
-  } else if (poll.responseMode === "anonymous") {
-    const visitId = await Generate_visitorId();
-    // instead of store in db we can store in redis for better performance
-    await db.insert(visitorTable).values({
-      pollId: pollId,
-      visitorId: visitId.rawId,
-    });
-   
+    return { success: true, mode: "verified" };
   }
- try {
-    if (io) {
-      const updatedDashboardData = await dashboard(created_by);
 
-      io.to(dashboardRoom(created_by)).emit("dashboard", updatedDashboardData);
+  // Anonymous mode: reuse existing visitorId for this poll if valid
+  if (existingVisitorId) {
+    const [existingVisitor] = await db
+      .select({ visitorId: visitorTable.visitorId })
+      .from(visitorTable)
+      .where(
+        and(
+          eq(visitorTable.pollId, pollId),
+          eq(visitorTable.visitorId, existingVisitorId),
+        ),
+      );
+    if (existingVisitor) {
+      return {
+        success: true,
+        mode: "anonymous",
+        visitorId: existingVisitor.visitorId,
+      };
+    }
+  }
+
+  const visitId = await Generate_visitorId();
+  // instead of store in db we can store in redis for better performance
+  await db.insert(visitorTable).values({
+    pollId: pollId,
+    visitorId: visitId.rawId,
+  });
+
+  try {
+    if (io && poll.creatorId) {
+      const updatedDashboardData = await dashboard(poll.creatorId);
+      io.to(dashboardRoom(poll.creatorId)).emit("dashboard", updatedDashboardData);
     }
   } catch (emitError) {
     console.error("Failed to broadcast dashboard update:", emitError);
   }
-   return { success: true, mode: "anonymous", visitorId: visitId.rawId };
+
+  return { success: true, mode: "anonymous", visitorId: visitId.rawId };
 };
 
 //get all poll
@@ -362,11 +391,16 @@ export const get_poll_detail = async (pollId, req) => {
   //check if user is verified or anonymous
   if (req.user?.id) {
     //user is verified
-  } else if (req.cookies.visitorId) {
+  } else if (req.cookies?.visitorId) {
     const [isExist] = await db
       .select()
       .from(visitorTable)
-      .where(eq(visitorTable.visitorId, req.cookies.visitorId));
+      .where(
+        and(
+          eq(visitorTable.pollId, pollId),
+          eq(visitorTable.visitorId, req.cookies.visitorId),
+        ),
+      );
     if (!isExist) {
       throw Api_error.unauthorized();
     }
@@ -388,7 +422,8 @@ export const get_poll_detail = async (pollId, req) => {
     const questions = await db
       .select()
       .from(questionTable)
-      .where(eq(questionTable.pollId, pollId));
+      .where(eq(questionTable.pollId, pollId))
+      .orderBy(asc(questionTable.createdAt));
 
     if (questions.length === 0) {
       throw Api_error.notFound("There is no question in this poll");
@@ -399,7 +434,8 @@ export const get_poll_detail = async (pollId, req) => {
     const options = await db
       .select()
       .from(optionTable)
-      .where(inArray(optionTable.questionId, questionIds));
+      .where(inArray(optionTable.questionId, questionIds))
+      .orderBy(asc(optionTable.createdAt));
 
     return questions.map((q) => ({
       Qid: q.id,
@@ -437,12 +473,29 @@ export const get_poll_detail = async (pollId, req) => {
 export const submit_ans = async (pollId, user, answer, visitorId) => {
    const io = getIO();
   const data= await db.transaction(async (tx) => {
-    //check if user is verified or anonymous
+    //check poll exist or not
+    const [poll] = await tx
+      .select()
+      .from(pollTable)
+      .where(eq(pollTable.id, pollId));
+    if (!poll) {
+      throw Api_error.notFound("poll does not exist");
+    }
+
+    //check if user is verified or anonymous based on poll responseMode
     let submittedBy = { verifiedUser: null, anonymousUser: null };
 
-    if (user?.id) {
+    if (poll.responseMode === "verified") {
+      if (!user?.id) {
+        throw Api_error.unauthorized(
+          "You must be logged in to answer this poll.",
+        );
+      }
       submittedBy.verifiedUser = user.id;
-    } else if (visitorId && user === null) {
+    } else if (poll.responseMode === "anonymous") {
+      if (!visitorId) {
+        throw Api_error.unauthorized("Visitor verification failed.");
+      }
       const [isExist] = await tx
         .select({ visitorId: visitorTable.visitorId })
         .from(visitorTable)
@@ -454,20 +507,11 @@ export const submit_ans = async (pollId, user, answer, visitorId) => {
         );
 
       if (!isExist) {
-        throw Api_error.unauthorized();
+        throw Api_error.unauthorized("Visitor verification failed.");
       }
       submittedBy.anonymousUser = visitorId;
     } else {
       throw Api_error.unauthorized();
-    }
-
-    //check poll exist or not
-    const [poll] = await tx
-      .select()
-      .from(pollTable)
-      .where(eq(pollTable.id, pollId));
-    if (!poll) {
-      throw Api_error.notFound("poll does not exist");
     }
     
     if (poll.startsAt > new Date()) {
@@ -476,22 +520,12 @@ export const submit_ans = async (pollId, user, answer, visitorId) => {
       throw Api_error.badrequest("Poll has expired.");
     }
 
-    if (poll.responseMode === "verified" && !user?.id) {
-      throw Api_error.unauthorized(
-        "You must be logged in to answer this poll.",
-      );
-    }
-
-    if (poll.responseMode === "anonymous" && !visitorId) {
-      throw Api_error.unauthorized("Visitor verification failed.");
-    }
-
     if (
       !answer?.answers ||
       !Array.isArray(answer.answers) ||
       answer.answers.length === 0
     ) {
-      throw Api_error.badRequest("No answers provided.");
+      throw Api_error.badrequest("No answers provided.");
     }
 
     const questions = answer.answers.map((q) => q.questionId);
@@ -570,7 +604,7 @@ export const submit_ans = async (pollId, user, answer, visitorId) => {
       .returning({ id: answerTable.id });
 
     if (!inserted || inserted.length !== answer.answers.length) {
-      throw Api_error.badRequest("Answer submission failed.");
+      throw Api_error.badrequest("Answer submission failed.");
     }
     return {poll:poll?poll:null}
     // Broadcast socket event after successful submission
@@ -608,6 +642,8 @@ export const dashboard = async (userId) => {
       publishedPolls: 0,
       totalVoters: 0,
       topPerformingPolls: [],
+      last5Polls: [],
+      allPollsStats: [],
     };
   }
 

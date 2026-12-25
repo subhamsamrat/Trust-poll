@@ -19,8 +19,54 @@ export const updatePollApi = async ({ pollId, data }: { pollId: string; data: an
   return res.data.data;
 };
 
-//visitor Api
-export const visitorApi=async (pollId:string)=>{
-  const res=await axiosClient.get(`/visit/${pollId}`)
-  return res.data
+// visitor Api
+export const visitorApi = async (pollId: string) => {
+  const res = await axiosClient.get(`/poll/visit/${pollId}`, {
+    skipAuthRedirect: true,
+  } as any);
+  return res.data;
+};
+
+// get poll detail for voting (does not force redirect on 401)
+export const getPollDetailForVoteApi = async (pollId: string) => {
+  const res = await axiosClient.get(`/poll/detail/${pollId}`, {
+    skipAuthRedirect: true,
+  } as any);
+  return res.data.data;
+};
+
+// get poll results
+export const getPollResultsApi = async (pollId: string) => {
+  const res = await axiosClient.get(`/poll/results/${pollId}`, {
+    skipAuthRedirect: true,
+  } as any);
+  return res.data.data;
+};
+
+// submit vote
+export const submitVoteApi = async ({
+  pollId,
+  answers,
+}: {
+  pollId: string;
+  answers: Array<{ questionId: string; optionId: string }>;
+}) => {
+  const res = await axiosClient.post(
+    `/poll/vote/${pollId}`,
+    { answers },
+    { skipAuthRedirect: true } as any,
+  );
+  return res.data;
+};
+
+//create poll
+export const createPollApi=async (payload:object)=>{
+  const res=await axiosClient.post(`/poll/create`,payload);
+  return res.data.data
 }
+
+// delete poll
+export const deletePollApi = async (pollId: string) => {
+  const res = await axiosClient.delete(`/poll/delete/${pollId}`);
+  return res.data;
+};

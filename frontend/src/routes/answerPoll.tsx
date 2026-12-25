@@ -1,5 +1,5 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useState, useCallback } from 'react'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
   CheckCircle2,
@@ -16,18 +16,46 @@ import {
   XCircle,
   ExternalLink,
   Trophy,
+  ShieldCheck,
+  UserCheck,
+  Loader2,
+  RefreshCw,
 } from 'lucide-react'
+import { toast } from '@heroui/react'
+import { useSubmitVoteApi, useVisitorApi } from '#/hooks/pools.hook'
+import { getPollDetailForVoteApi, getPollResultsApi } from '#/api/dashboard.api'
+import { getStoredUser, useCurrentUser } from '#/lib/currentUser'
+import { socket } from '#/socket/socket'
 
 export const Route = createFileRoute('/answerPoll')({
+  validateSearch: (search: Record<string, unknown>) => {
+    const rawId = typeof search.id === 'string' ? search.id.trim() : ''
+    let id = rawId
+    let mode = typeof search.mode === 'string' ? search.mode.trim().toLowerCase() : ''
+
+    // Rescue legacy malformed URLs like /answerPoll?id=<uuid>?mode=active
+    if (rawId.includes('?mode=')) {
+      const [cleanId, legacyMode] = rawId.split('?mode=')
+      id = cleanId.trim()
+      if (!mode && legacyMode) mode = legacyMode.trim().toLowerCase()
+    }
+
+    return {
+      id: id || undefined,
+      mode:
+        mode === 'verified' || mode === 'anonymous'
+          ? mode
+          : undefined,
+    }
+  },
   component: AnswerPoll,
-})    
+})
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
 interface PollOption {
   optionId: string
   option: string
-  voteCount: number
 }
 
 interface PollQuestion {
@@ -44,49 +72,83 @@ interface Poll {
   isPublished: boolean
   startsAt?: string
   expiresAt: string
-  totalVoters: number
   questions: PollQuestion[]
 }
 
-// ─── Mock Poll ────────────────────────────────────────────────────────────────
+interface LiveOptionResult {
+  optionId: string
+  option: string
+  voteCount: number | null
+  percentage: number | null
+}
 
-const MOCK_POLL: Poll = {
-  id: 'ec1eede4-43dd-4fc1-b9fc-0f8dc09dc0ea',
-  title: 'Programming Survey 2026',
-  status: 'active',
-  responseMode: 'verified',
-  isPublished: true,
-  expiresAt: '2026-11-10T23:59:59.000Z',
-  totalVoters: 486,
-  questions: [
-    {
-      questionId: 'q1',
-      question: 'Which is your favorite LLM model?',
-      options: [
-        { optionId: 'o1', option: 'ChatGPT', voteCount: 210 },
-        { optionId: 'o2', option: 'Gemini', voteCount: 165 },
-        { optionId: 'o3', option: 'Claude', voteCount: 111 },
-      ],
-    },
-    {
-      questionId: 'q2',
-      question: 'Which ORM/ODM do you use with Postgres?',
-      options: [
-        { optionId: 'o4', option: 'Drizzle', voteCount: 240 },
-        { optionId: 'o5', option: 'Prisma', voteCount: 246 },
-      ],
-    },
-    {
-      questionId: 'q3',
-      question: 'What is your primary frontend framework?',
-      options: [
-        { optionId: 'o6', option: 'React / Next.js', voteCount: 310 },
-        { optionId: 'o7', option: 'Vue / Nuxt', voteCount: 90 },
-        { optionId: 'o8', option: 'Angular', voteCount: 55 },
-        { optionId: 'o9', option: 'Svelte', voteCount: 31 },
-      ],
-    },
-  ],
+interface LiveQuestionResult {
+  questionId: string
+  question: string
+  totalVotes: number | null
+  options: LiveOptionResult[]
+}
+
+interface LivePollResults {
+  pollId: string
+  title: string
+  isPublished: boolean
+  canViewResults: boolean
+  message: string
+  totalVoters: number | null
+  totalVisitors?: number | null
+  startsAt?: string
+  questions: LiveQuestionResult[]
+}
+
+type LoadErrorState =
+  | { type: 'invalid'; message: string }
+  | { type: 'notFound'; message: string }
+  | { type: 'scheduled'; message: string }
+  | { type: 'expired'; message: string }
+  | { type: 'error'; message: string }
+
+// ─── Helpers ───────────────────────────────────────────────────────────────────
+
+function derivePollStatus(
+  startsAt?: string | null,
+  expiresAt?: string | null,
+): 'active' | 'scheduled' | 'closed' {
+  const now = Date.now()
+  if (expiresAt) {
+    const end = new Date(expiresAt).getTime()
+    if (!Number.isNaN(end) && end <= now) return 'closed'
+  }
+  if (startsAt) {
+    const start = new Date(startsAt).getTime()
+    if (!Number.isNaN(start) && start > now) return 'scheduled'
+  }
+  return 'active'
+}
+
+function normalizePollDetail(raw: any): Poll {
+  const rawPoll = raw?.poll ?? {}
+  const rawQuestions: any[] = Array.isArray(raw?.questions) ? raw.questions : []
+  const startsAt = rawPoll.startsAt ? String(rawPoll.startsAt) : undefined
+  const expiresAt = rawPoll.expiresAt ? String(rawPoll.expiresAt) : new Date().toISOString()
+
+  return {
+    id: String(rawPoll.id ?? ''),
+    title: String(rawPoll.title ?? 'Untitled Poll'),
+    status: derivePollStatus(startsAt, expiresAt),
+    responseMode: rawPoll.responseMode === 'anonymous' ? 'anonymous' : 'verified',
+    isPublished: Boolean(rawPoll.isPublished),
+    startsAt,
+    expiresAt,
+    questions: rawQuestions.map((q) => ({
+      questionId: String(q.Qid ?? q.questionId ?? q.id ?? ''),
+      question: String(q.question ?? ''),
+      options: (Array.isArray(q.options) ? q.options : []).map((o: any) => ({
+        optionId: String(o.Oid ?? o.optionId ?? o.id ?? ''),
+        option: String(o.option ?? o.text ?? ''),
+      })),
+    })),
+  }
 }
 
 // ─── Countdown hook ────────────────────────────────────────────────────────────
@@ -94,7 +156,9 @@ const MOCK_POLL: Poll = {
 function useCountdown(targetISO: string) {
   const calc = useCallback(() => {
     const diff = new Date(targetISO).getTime() - Date.now()
-    if (diff <= 0) return { days: 0, hours: 0, minutes: 0, seconds: 0, expired: true }
+    if (Number.isNaN(diff) || diff <= 0) {
+      return { days: 0, hours: 0, minutes: 0, seconds: 0, expired: true }
+    }
     const s = Math.floor(diff / 1000)
     return {
       days: Math.floor(s / 86400),
@@ -108,6 +172,7 @@ function useCountdown(targetISO: string) {
   const [time, setTime] = useState(calc)
 
   useEffect(() => {
+    setTime(calc())
     const id = setInterval(() => setTime(calc()), 1000)
     return () => clearInterval(id)
   }, [calc])
@@ -184,19 +249,26 @@ function TimeUnit({ value, label }: { value: number; label: string }) {
 // ─── Results bar ──────────────────────────────────────────────────────────────
 
 function ResultBar({
-  optId,
+  label,
   count,
   total,
+  percentage,
   chosen,
   isWinner,
 }: {
-  optId: string
+  label: string
   count: number
   total: number
+  percentage?: number | null
   chosen: boolean
   isWinner: boolean
 }) {
-  const pct = total === 0 ? 0 : Math.round((count / total) * 100)
+  const pct =
+    percentage !== undefined && percentage !== null
+      ? Math.round(percentage)
+      : total === 0
+      ? 0
+      : Math.round((count / total) * 100)
 
   return (
     <div
@@ -224,8 +296,12 @@ function ResultBar({
           {!chosen && !isWinner && (
             <div className="w-3.5 h-3.5 rounded-full border-2 border-slate-300 dark:border-zinc-600 shrink-0" />
           )}
-          <span className={`text-sm font-semibold truncate ${chosen ? 'text-blue-700 dark:text-blue-300' : 'text-slate-800 dark:text-zinc-200'}`}>
-            {optId}
+          <span
+            className={`text-sm font-semibold truncate ${
+              chosen ? 'text-blue-700 dark:text-blue-300' : 'text-slate-800 dark:text-zinc-200'
+            }`}
+          >
+            {label}
           </span>
         </div>
         <div className="shrink-0 text-right">
@@ -343,71 +419,344 @@ function SharePanel({ url, show, onClose }: { url: string; show: boolean; onClos
   )
 }
 
-// ─── Copy URL row sub-component ───────────────────────────────────────────────
-
-function CopyUrlRow({ url }: { url: string }) {
-  const [copied, setCopied] = useState(false)
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // fallback
-    }
-  }
-
-  return (
-    <div className="flex items-center gap-2 w-full">
-      <div className="flex-1 truncate rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 px-3.5 py-2.5 text-xs font-mono text-slate-600 dark:text-zinc-300 text-left">
-        {url}
-      </div>
-      <button
-        type="button"
-        onClick={copy}
-        className="shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-semibold shadow-sm transition cursor-pointer"
-      >
-        {copied ? <Check size={13} className="text-white" /> : <Copy size={13} />}
-        {copied ? 'Copied!' : 'Copy'}
-      </button>
-    </div>
-  )
-}
-
 // ─── Main AnswerPoll component ────────────────────────────────────────────────
 
 export default function AnswerPoll() {
-  const poll: Poll = MOCK_POLL
-  const pollUrl = typeof window !== 'undefined' ? window.location.href : `https://trustpoll.app/poll/${poll.id}`
+  const { id: pollId, mode: urlMode } = Route.useSearch()
+  const navigate = useNavigate()
+  const { data: currentUser } = useCurrentUser()
+
+  const [hydrated, setHydrated] = useState(false)
+  const [poll, setPoll] = useState<Poll | null>(null)
+  const [liveResults, setLiveResults] = useState<LivePollResults | null>(null)
+  const [isLoadingPoll, setIsLoadingPoll] = useState(true)
+  const [isLoadingResults, setIsLoadingResults] = useState(false)
+  const [authRequired, setAuthRequired] = useState(false)
+  const [errorState, setErrorState] = useState<LoadErrorState | null>(null)
+  const [retryCount, setRetryCount] = useState(0)
 
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [submitted, setSubmitted] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
+  const [alreadyVoted, setAlreadyVoted] = useState(false)
   const [showShare, setShowShare] = useState(false)
 
-  const countdown = useCountdown(poll.expiresAt)
-  const allAnswered = poll.questions.every((q) => answers[q.questionId])
+  const visitorMutation = useVisitorApi()
+  const submitVoteMutation = useSubmitVoteApi()
+  const loadRequestRef = useRef<{
+    key: string
+    promise: Promise<{ poll: Poll; results: LivePollResults | null }>
+  } | null>(null)
+
+  useEffect(() => {
+    setHydrated(true)
+  }, [])
+
+  const isLoggedIn = hydrated && Boolean(currentUser?.accessToken || getStoredUser()?.accessToken)
+
+  const pollUrl =
+    typeof window !== 'undefined'
+      ? window.location.href
+      : pollId
+      ? `https://trustpoll.app/answerPoll?id=${pollId}`
+      : 'https://trustpoll.app'
+
+  const handleGoToLogin = () => {
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('redirectAfterLogin', `${window.location.pathname}${window.location.search}`)
+    }
+    navigate({ to: '/login' })
+  }
+
+  const refreshResults = useCallback(async (targetPollId: string) => {
+    setIsLoadingResults(true)
+    try {
+      const res: LivePollResults = await getPollResultsApi(targetPollId)
+      setLiveResults(res)
+    } catch {
+      // Non-fatal: results may be fetched over socket or unavailable
+    } finally {
+      setIsLoadingResults(false)
+    }
+  }, [])
+
+  // Step 1 & 2: Check auth mode, call visit API first, then fetch poll detail
+  useEffect(() => {
+    if (!hydrated) return
+
+    if (!pollId) {
+      setIsLoadingPoll(false)
+      setErrorState({
+        type: 'invalid',
+        message: 'No poll ID was found in the URL. Please check the link and try again.',
+      })
+      return
+    }
+
+    // Verified mode requires login before calling protected poll endpoints
+    if (urlMode === 'verified' && !isLoggedIn) {
+      setIsLoadingPoll(false)
+      setAuthRequired(true)
+      setErrorState(null)
+      return
+    }
+
+    const sessionKey = `${pollId}:${urlMode ?? 'auto'}:${isLoggedIn ? 'auth' : 'guest'}:${retryCount}`
+
+    if (loadRequestRef.current?.key !== sessionKey) {
+      const promise = (async () => {
+        // Always call visit first:
+        // - For anonymous mode, generates/reuses visitorId httpOnly cookie
+        // - For verified mode, verifies authentication on the server
+        await visitorMutation.mutateAsync(pollId)
+
+        // Then fetch poll detail (uses Bearer token for verified or visitorId cookie for anonymous)
+        const detailData = await getPollDetailForVoteApi(pollId)
+        const normalized = normalizePollDetail(detailData)
+
+        // Fetch initial results (voter count + published state)
+        let initialResults: LivePollResults | null = null
+        try {
+          initialResults = await getPollResultsApi(normalized.id)
+        } catch {
+          // Non-fatal: results may arrive over socket or be unavailable
+        }
+
+        return { poll: normalized, results: initialResults }
+      })()
+
+      loadRequestRef.current = { key: sessionKey, promise }
+    }
+
+    let cancelled = false
+    setIsLoadingPoll(true)
+    setAuthRequired(false)
+    setErrorState(null)
+
+    loadRequestRef.current.promise
+      .then(({ poll: loadedPoll, results }) => {
+        if (cancelled) return
+        setPoll(loadedPoll)
+        if (results) setLiveResults(results)
+      })
+      .catch((err: any) => {
+        if (cancelled) return
+        const status = err?.response?.status
+        const message =
+          err?.response?.data?.message || err?.message || 'Failed to load poll. Please try again.'
+
+        if (status === 401) {
+          setAuthRequired(true)
+        } else if (status === 404) {
+          setErrorState({ type: 'notFound', message })
+        } else if (status === 400 && message.toLowerCase().includes('not started')) {
+          setErrorState({ type: 'scheduled', message })
+        } else if (status === 400 && message.toLowerCase().includes('expired')) {
+          setErrorState({ type: 'expired', message })
+        } else {
+          setErrorState({ type: 'error', message })
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingPoll(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [hydrated, pollId, urlMode, isLoggedIn, retryCount])
+
+  // Subscribe to live poll results & publish events over WebSocket
+  useEffect(() => {
+    if (!poll?.id) return
+
+    if (!socket.connected) {
+      socket.connect()
+    }
+
+    const requestLiveResults = () => {
+      socket.emit('get_poll_results', {
+        pollId: poll.id,
+        user: null,
+      })
+    }
+
+    requestLiveResults()
+
+    const handleLiveResults = (res: LivePollResults) => {
+      if (!res.pollId || res.pollId === poll.id) {
+        setLiveResults(res)
+        if (typeof res.isPublished === 'boolean') {
+          setPoll((prev) => (prev ? { ...prev, isPublished: res.isPublished } : prev))
+        }
+      }
+    }
+
+    const handleConnect = () => {
+      requestLiveResults()
+    }
+
+    socket.on('poll_results', handleLiveResults)
+    socket.on('results_published', handleLiveResults)
+    socket.on('connect', handleConnect)
+
+    return () => {
+      socket.off('poll_results', handleLiveResults)
+      socket.off('results_published', handleLiveResults)
+      socket.off('connect', handleConnect)
+      socket.emit('leave_poll', { pollId: poll.id })
+    }
+  }, [poll?.id])
+
+  const countdown = useCountdown(poll?.expiresAt ?? new Date(Date.now() + 86400000).toISOString())
+
+  const isExpiredOrClosed = poll ? countdown.expired || poll.status === 'closed' : false
+  const allAnswered = poll ? poll.questions.every((q) => Boolean(answers[q.questionId])) : false
+  const submitting = submitVoteMutation.isPending
 
   const choose = (questionId: string, optionId: string) => {
-    if (submitted || countdown.expired || poll.status === 'closed') return
+    if (submitted || isExpiredOrClosed || submitting) return
     setAnswers((prev) => ({ ...prev, [questionId]: optionId }))
   }
-  
-  useEffect(()=>{
-     
-  },[])
-  
 
   const submit = async () => {
-    if (!allAnswered || submitting) return
-    setSubmitting(true)
-    await new Promise((r) => setTimeout(r, 900))
-    setSubmitted(true)
-    setSubmitting(false)
+    if (!poll || !allAnswered || submitting || isExpiredOrClosed) return
+
+    const payloadAnswers = poll.questions.map((q) => ({
+      questionId: q.questionId,
+      optionId: answers[q.questionId],
+    }))
+
+    try {
+      const res = await submitVoteMutation.mutateAsync({
+        pollId: poll.id,
+        answers: payloadAnswers,
+      })
+      toast.success(res?.message || 'Vote submitted successfully!')
+      setSubmitted(true)
+      await refreshResults(poll.id)
+      socket.emit('get_poll_results', { pollId: poll.id, user: null })
+    } catch (err: any) {
+      const status = err?.response?.status
+      const message =
+        err?.response?.data?.message || err?.message || 'Failed to submit vote. Please try again.'
+
+      if (status === 401) {
+        setAuthRequired(true)
+        toast.danger(message)
+      } else if (message.toLowerCase().includes('already submitted')) {
+        toast.warning(message)
+        setAlreadyVoted(true)
+        setSubmitted(true)
+        await refreshResults(poll.id)
+        socket.emit('get_poll_results', { pollId: poll.id, user: null })
+      } else {
+        toast.danger(message)
+      }
+    }
   }
 
-  const isExpiredOrClosed = countdown.expired || poll.status === 'closed'
+  const handleRetry = () => {
+    loadRequestRef.current = null
+    setRetryCount((c) => c + 1)
+  }
+
+  // ── Loading state ────────────────────────────────────────────────────────────
+
+  if (!hydrated || isLoadingPoll) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        <div className="flex flex-col items-center gap-3 text-slate-500 dark:text-zinc-400">
+          <Loader2 size={28} className="animate-spin text-blue-500" />
+          <p className="text-sm font-medium">Loading poll…</p>
+        </div>
+      </div>
+    )
+  }
+
+  // ── Login required state (verified poll) ─────────────────────────────────────
+
+  if (authRequired) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 text-center shadow-sm">
+          <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-blue-500/10 text-blue-600 dark:text-blue-400 mx-auto mb-5">
+            <ShieldCheck size={30} />
+          </div>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
+            Sign in required
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-zinc-400 mb-6">
+            This is a <strong className="text-slate-700 dark:text-zinc-200">verified</strong> poll.
+            Please log in to your account to view and submit your vote.
+          </p>
+          <button
+            type="button"
+            onClick={handleGoToLogin}
+            className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white text-sm font-semibold shadow-sm transition cursor-pointer"
+          >
+            <UserCheck size={16} />
+            Log in to Vote
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // ── Error / Invalid / Scheduled / Expired states ─────────────────────────────
+
+  if (errorState || !poll) {
+    const type = errorState?.type ?? 'error'
+    const icon =
+      type === 'scheduled' ? (
+        <Clock size={28} />
+      ) : type === 'expired' ? (
+        <AlertCircle size={28} />
+      ) : (
+        <XCircle size={28} />
+      )
+    const iconBg =
+      type === 'scheduled'
+        ? 'bg-zinc-500/10 text-zinc-500 dark:text-zinc-400'
+        : type === 'expired'
+        ? 'bg-amber-500/10 text-amber-500'
+        : 'bg-red-500/10 text-red-500'
+    const heading =
+      type === 'invalid'
+        ? 'Invalid poll link'
+        : type === 'notFound'
+        ? 'Poll not found'
+        : type === 'scheduled'
+        ? "Poll hasn't started yet"
+        : type === 'expired'
+        ? 'Poll has expired'
+        : 'Unable to load poll'
+
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 text-center shadow-sm">
+          <div className={`flex h-16 w-16 items-center justify-center rounded-3xl mx-auto mb-5 ${iconBg}`}>
+            {icon}
+          </div>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white mb-2">{heading}</h1>
+          <p className="text-sm text-slate-500 dark:text-zinc-400 mb-6">
+            {errorState?.message || 'Something went wrong while fetching this poll.'}
+          </p>
+          {type === 'error' && (
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition cursor-pointer"
+            >
+              <RefreshCw size={14} />
+              Try again
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  // ── Scheduled view (e.g., if creator opens their scheduled poll) ─────────────
 
   if (poll.status === 'scheduled') {
     return (
@@ -438,16 +787,12 @@ export default function AnswerPoll() {
     )
   }
 
-  const getTotals = (q: PollQuestion) => {
-    const chosen = answers[q.questionId]
-    const options = q.options.map((o) => ({
-      ...o,
-      voteCount: o.optionId === chosen ? o.voteCount + 1 : o.voteCount,
-    }))
-    const total = options.reduce((s, o) => s + o.voteCount, 0)
-    const max = Math.max(...options.map((o) => o.voteCount))
-    return { options, total, max }
-  }
+  const isPublished = Boolean(liveResults?.isPublished ?? poll.isPublished)
+  const canViewResults = Boolean(liveResults?.canViewResults ?? isPublished)
+  const totalVotersCount =
+    liveResults?.totalVoters !== null && liveResults?.totalVoters !== undefined
+      ? liveResults.totalVoters
+      : null
 
   return (
     <>
@@ -455,30 +800,42 @@ export default function AnswerPoll() {
 
       <div className="min-h-screen py-10 px-4">
         <div className="w-full max-w-2xl mx-auto space-y-6">
-
           {/* ── Poll header card ── */}
           <div className="rounded-3xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-2 flex-wrap">
                 <span
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
-                    poll.status === 'active'
+                    !isExpiredOrClosed
                       ? 'bg-green-500/10 text-green-600 dark:text-green-400'
                       : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      poll.status === 'active' ? 'bg-green-500 animate-pulse' : 'bg-amber-500'
+                      !isExpiredOrClosed ? 'bg-green-500 animate-pulse' : 'bg-amber-500'
                     }`}
                   />
-                  {poll.status === 'active' ? 'Live' : 'Closed'}
+                  {!isExpiredOrClosed ? 'Live' : 'Closed'}
                 </span>
 
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
-                  <Vote size={11} />
-                  {poll.totalVoters.toLocaleString()} voters
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold capitalize ${
+                    poll.responseMode === 'verified'
+                      ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                      : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300'
+                  }`}
+                >
+                  <ShieldCheck size={11} />
+                  {poll.responseMode}
                 </span>
+
+                {totalVotersCount !== null && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
+                    <Vote size={11} />
+                    {totalVotersCount.toLocaleString()} voters
+                  </span>
+                )}
 
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
                   <BarChart3 size={11} />
@@ -490,14 +847,7 @@ export default function AnswerPoll() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    const el = document.getElementById('poll-qr-section')
-                    if (el) {
-                      el.scrollIntoView({ behavior: 'smooth' })
-                    } else {
-                      setShowShare(true)
-                    }
-                  }}
+                  onClick={() => setShowShare(true)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-700 transition cursor-pointer"
                   title="View QR Code"
                 >
@@ -527,23 +877,67 @@ export default function AnswerPoll() {
           {/* ── Results state after submission ── */}
           {submitted ? (
             <>
-              <div className="flex items-center gap-3 rounded-2xl border border-green-200 dark:border-green-500/30 bg-green-50 dark:bg-green-500/10 px-5 py-4">
-                <CheckCircle2 size={22} className="shrink-0 text-green-600 dark:text-green-400" />
+              <div
+                className={`flex items-center gap-3 rounded-2xl border px-5 py-4 ${
+                  alreadyVoted
+                    ? 'border-blue-200 dark:border-blue-500/30 bg-blue-50 dark:bg-blue-500/10'
+                    : 'border-green-200 dark:border-green-500/30 bg-green-50 dark:bg-green-500/10'
+                }`}
+              >
+                <CheckCircle2
+                  size={22}
+                  className={`shrink-0 ${
+                    alreadyVoted
+                      ? 'text-blue-600 dark:text-blue-400'
+                      : 'text-green-600 dark:text-green-400'
+                  }`}
+                />
                 <div>
-                  <p className="font-bold text-green-800 dark:text-green-300 text-sm">Vote submitted!</p>
-                  <p className="text-xs text-green-700 dark:text-green-400 mt-0.5">Thank you for participating.</p>
+                  <p
+                    className={`font-bold text-sm ${
+                      alreadyVoted
+                        ? 'text-blue-800 dark:text-blue-300'
+                        : 'text-green-800 dark:text-green-300'
+                    }`}
+                  >
+                    {alreadyVoted ? 'Already voted!' : 'Vote submitted!'}
+                  </p>
+                  <p
+                    className={`text-xs mt-0.5 ${
+                      alreadyVoted
+                        ? 'text-blue-700 dark:text-blue-400'
+                        : 'text-green-700 dark:text-green-400'
+                    }`}
+                  >
+                    {alreadyVoted
+                      ? 'You have already submitted your response for this poll.'
+                      : 'Thank you for participating.'}
+                  </p>
                 </div>
               </div>
 
-              {poll.isPublished ? (
+              {isLoadingResults && !liveResults ? (
+                <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 flex flex-col items-center gap-3 text-slate-500 dark:text-zinc-400">
+                  <Loader2 size={24} className="animate-spin text-blue-500" />
+                  <p className="text-sm font-medium">Loading live results…</p>
+                </div>
+              ) : isPublished && canViewResults && liveResults && liveResults.questions.length > 0 ? (
                 <div className="space-y-4">
                   <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
                     <BarChart3 size={16} className="text-blue-500" />
                     Live Results
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      Live
+                    </span>
                   </div>
 
-                  {poll.questions.map((q, qIdx) => {
-                    const { options, total, max } = getTotals(q)
+                  {liveResults.questions.map((q, qIdx) => {
+                    const qTotal =
+                      q.totalVotes !== null
+                        ? q.totalVotes
+                        : q.options.reduce((s, o) => s + (o.voteCount ?? 0), 0)
+                    const max = Math.max(0, ...q.options.map((o) => o.voteCount ?? 0))
                     const chosen = answers[q.questionId]
 
                     return (
@@ -560,19 +954,20 @@ export default function AnswerPoll() {
                           </p>
                         </div>
                         <div className="space-y-2.5">
-                          {options.map((opt) => (
+                          {q.options.map((opt) => (
                             <ResultBar
                               key={opt.optionId}
-                              optId={opt.optionId}
-                              count={opt.voteCount}
-                              total={total}
+                              label={opt.option}
+                              count={opt.voteCount ?? 0}
+                              total={qTotal}
+                              percentage={opt.percentage}
                               chosen={opt.optionId === chosen}
-                              isWinner={opt.voteCount === max && max > 0}
+                              isWinner={(opt.voteCount ?? 0) === max && max > 0}
                             />
                           ))}
                         </div>
                         <p className="mt-3 text-right text-xs text-slate-400 dark:text-zinc-500">
-                          {total} total votes
+                          {qTotal} total votes
                         </p>
                       </div>
                     )
@@ -587,7 +982,8 @@ export default function AnswerPoll() {
                     Results not published yet
                   </h3>
                   <p className="text-sm text-slate-500 dark:text-zinc-400 max-w-xs mx-auto">
-                    The poll creator hasn't published the results yet. Check back later or share the poll with others.
+                    The poll creator hasn't published the results yet. Check back later or keep this
+                    page open for live updates.
                   </p>
                   <button
                     type="button"
@@ -614,7 +1010,13 @@ export default function AnswerPoll() {
                 <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-zinc-700 overflow-hidden">
                   <div
                     className="h-full rounded-full bg-blue-600 transition-all duration-500"
-                    style={{ width: `${(Object.keys(answers).length / poll.questions.length) * 100}%` }}
+                    style={{
+                      width: `${
+                        poll.questions.length > 0
+                          ? (Object.keys(answers).length / poll.questions.length) * 100
+                          : 0
+                      }%`,
+                    }}
                   />
                 </div>
                 <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0 tabular-nums">
@@ -626,7 +1028,7 @@ export default function AnswerPoll() {
               <div className="space-y-4">
                 {poll.questions.map((q, qIdx) => {
                   const chosen = answers[q.questionId]
-                  const answered = !!chosen
+                  const answered = Boolean(chosen)
 
                   return (
                     <div
@@ -655,7 +1057,7 @@ export default function AnswerPoll() {
                       <div className="space-y-2.5 pl-8">
                         {q.options.map((opt, oIdx) => {
                           const isChosen = chosen === opt.optionId
-                          const disabled = isExpiredOrClosed
+                          const disabled = isExpiredOrClosed || submitting
 
                           return (
                             <button
@@ -696,13 +1098,17 @@ export default function AnswerPoll() {
 
                               <span
                                 className={`flex-1 text-sm font-medium ${
-                                  isChosen ? 'text-blue-700 dark:text-blue-200' : 'text-slate-800 dark:text-zinc-200'
+                                  isChosen
+                                    ? 'text-blue-700 dark:text-blue-200'
+                                    : 'text-slate-800 dark:text-zinc-200'
                                 }`}
                               >
                                 {opt.option}
                               </span>
 
-                              {isChosen && <CheckCircle2 size={16} className="shrink-0 text-blue-500" />}
+                              {isChosen && (
+                                <CheckCircle2 size={16} className="shrink-0 text-blue-500" />
+                              )}
                             </button>
                           )
                         })}

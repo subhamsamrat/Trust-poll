@@ -1,14 +1,14 @@
-import { visitorApi } from "#/api/dashboard.api";
-import { toast } from "@heroui/react";
-import { useMutation }  from "@tanstack/react-query";
+import { submitVoteApi, visitorApi } from "#/api/dashboard.api";
+import { useMutation } from "@tanstack/react-query";
 
-export function useVisitorApi(){
-    return useMutation({
-        mutationFn:visitorApi,
-          onError: (err: any) => {
-              const errorMessage =
-                err.response?.data?.message || err.message || 'Something went wrong'
-              toast.danger(errorMessage)
-            },
-    })
+export function useVisitorApi() {
+  return useMutation({
+    mutationFn: visitorApi,
+  });
+}
+
+export function useSubmitVoteApi() {
+  return useMutation({
+    mutationFn: submitVoteApi,
+  });
 }

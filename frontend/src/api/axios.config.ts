@@ -50,6 +50,7 @@ axiosClient.interceptors.response.use(
   async (error: AxiosError) => {
     const originalRequest = error.config as InternalAxiosRequestConfig & {
       _retry?: boolean;
+      skipAuthRedirect?: boolean;
     };
         console.log("!! Original Request=",originalRequest);
         
@@ -66,7 +67,12 @@ axiosClient.interceptors.response.use(
       originalRequest.url?.includes('/auth/register') ||
       originalRequest.url?.includes('/auth/refresh-token');
 
-    if (status === 401 && !originalRequest._retry && !isAuthRoute) {
+    if (
+      status === 401 &&
+      !originalRequest._retry &&
+      !isAuthRoute &&
+      !originalRequest.skipAuthRedirect
+    ) {
       if (isRefreshing) {
         // If a refresh is already in flight, queue this request
         return new Promise((resolve, reject) => {

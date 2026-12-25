@@ -4,7 +4,7 @@ export interface PollItem {
   status: 'active' | 'scheduled' | 'closed'
   responseMode: 'verified' | 'anonymous'
   totalVotes: number
-  createdAt: string
+  createdAt:string
   expiresAt: string
   startsAt: string;  
 }

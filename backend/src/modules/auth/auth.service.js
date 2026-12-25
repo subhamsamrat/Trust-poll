@@ -48,7 +48,8 @@ export const login = async ({ email, password }) => {
 
     const accessToken = await generateAccessToken({ id: user.id, email: user.email });
     const refreshToken = await generateRefreshToken({ id: user.id, email: user.email });
-
+   console.log("user verified token generated");
+   
     await db.update(usersTable).set({ refreshToken: hashToken(refreshToken) }).where(eq(usersTable.id, user.id));
 
     const safeUser = { id: user.id, name: user.name, email: user.email };
