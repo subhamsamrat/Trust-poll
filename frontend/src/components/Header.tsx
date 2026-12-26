@@ -56,7 +56,7 @@ export default function Header() {
         aria-label="Main Navigation"
         className={`mx-auto flex items-center justify-between transition-all duration-300 ease-in-out ${
           scrolled
-            ? 'max-w-5xl rounded-full bg-white/80 dark:bg-[#111111]/80 px-4 sm:px-6 py-2 backdrop-blur-md border border-neutral-200/70 dark:border-neutral-800/80 shadow-[0_0_24px_rgba(34,42,53,0.06),0_1px_1px_rgba(0,0,0,0.05),0_0_0_1px_rgba(34,42,53,0.04),0_0_4px_rgba(34,42,53,0.08),0_16px_68px_rgba(47,48,55,0.05),0_1px_0_rgba(255,255,255,0.1)_inset]'
+            ? 'max-w-5xl rounded-full bg-[#F4F7FB]/90 dark:bg-[#111111]/80 px-4 sm:px-6 py-2 backdrop-blur-md border border-slate-300/70 dark:border-neutral-800/80 shadow-[0_0_24px_rgba(34,42,53,0.06),0_1px_1px_rgba(0,0,0,0.05),0_0_0_1px_rgba(34,42,53,0.04),0_0_4px_rgba(34,42,53,0.08),0_16px_68px_rgba(47,48,55,0.05),0_1px_0_rgba(255,255,255,0.1)_inset]'
             : 'max-w-7xl rounded-2xl bg-transparent px-4 sm:px-6 py-3 border border-transparent'
         }`}
       >
@@ -79,7 +79,7 @@ export default function Header() {
               <button
                 type="button"
                 onClick={() => setMenuOpen(!menuOpen)}
-                className="flex items-center gap-2 p-1 rounded-full border border-slate-200 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 hover:bg-slate-100 dark:hover:bg-zinc-800 shadow-sm transition cursor-pointer"
+                className="flex items-center gap-2 p-1 rounded-full border border-slate-300/80 dark:border-zinc-800 bg-[#F4F7FB]/90 dark:bg-zinc-900/80 hover:bg-slate-200/70 dark:hover:bg-zinc-800 shadow-sm transition cursor-pointer"
                 aria-label="User menu"
               >
                 <div className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-500/15 text-[#FF8F00] font-bold">
@@ -89,7 +89,7 @@ export default function Header() {
 
               {/* Profile Dropdown Menu */}
               {menuOpen && (
-                <div className="absolute right-0 mt-2 w-48 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-2 shadow-xl backdrop-blur-md z-50">
+                <div className="absolute right-0 mt-2 w-48 rounded-2xl border border-slate-300/80 dark:border-zinc-800 bg-[#F4F7FB] dark:bg-zinc-900 p-2 shadow-xl backdrop-blur-md z-50">
                   <Link
                     to="/dashboard"
                     onClick={() => setMenuOpen(false)}

@@ -116,6 +116,9 @@ export interface DashboardSocketData {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+const MAX_QUESTIONS = 5
+const MAX_OPTIONS = 5
+
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleString('en-IN',  {
     day: '2-digit',
@@ -408,6 +411,10 @@ console.log("received poll data front=",poll);
   }
 
   const addOption = (qIdx: number) => {
+    if (localQuestions[qIdx].options.length >= MAX_OPTIONS) {
+      toast.warning(`Each question can have a maximum of ${MAX_OPTIONS} options`)
+      return
+    }
     setLocalQuestions((prev) => {
       const copy = JSON.parse(JSON.stringify(prev)) as PollQuestion[]
       copy[qIdx].options.push({
@@ -432,6 +439,10 @@ console.log("received poll data front=",poll);
   const addQuestion = () => {
     if (editingQIdx !== null) {
       toast.warning('Please save or cancel the currently edited question first')
+      return
+    }
+    if (localQuestions.length >= MAX_QUESTIONS) {
+      toast.warning(`A poll can have a maximum of ${MAX_QUESTIONS} questions`)
       return
     }
     const newQuestion: PollQuestion = {
@@ -527,8 +538,16 @@ console.log("received poll data front=",poll);
       toast.warning('Question title cannot be empty')
       return
     }
+    if (localQuestions.length > MAX_QUESTIONS) {
+      toast.warning(`A poll can have a maximum of ${MAX_QUESTIONS} questions`)
+      return
+    }
     if (currentQ.options.length < 2) {
       toast.warning('At least two options are required')
+      return
+    }
+    if (currentQ.options.length > MAX_OPTIONS) {
+      toast.warning(`Each question can have a maximum of ${MAX_OPTIONS} options`)
       return
     }
     for (let i = 0; i < currentQ.options.length; i++) {
@@ -732,7 +751,7 @@ console.log("received poll data front=",poll);
                 type="button"
                 onClick={() => setShowDeleteConfirm(false)}
                 disabled={deletePollMutation.isPending}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-700 transition cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#F8FAFD] dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -812,7 +831,7 @@ console.log("received poll data front=",poll);
               This poll is <strong>scheduled</strong>. You can edit questions and options before it goes live.
             </span>
           </div>
-          {editingQIdx === null && (
+          {editingQIdx === null && localQuestions.length < MAX_QUESTIONS && (
             <button
               type="button"
               onClick={addQuestion}
@@ -821,6 +840,11 @@ console.log("received poll data front=",poll);
             >
               <Plus size={13} /> Add question
             </button>
+          )}
+          {editingQIdx === null && localQuestions.length >= MAX_QUESTIONS && (
+            <span className="shrink-0 self-start sm:self-auto text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+              Max {MAX_QUESTIONS}/{MAX_QUESTIONS} questions
+            </span>
           )}
         </div>
       )}
@@ -845,7 +869,7 @@ console.log("received poll data front=",poll);
                     value={q.question}
                     onChange={(e) => updateQuestionText(qIdx, e.target.value)}
                     placeholder="Enter question title..."
-                    className="flex-1 px-3 py-1.5 text-sm font-semibold rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900/70 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+                    className="flex-1 px-3 py-1.5 text-sm font-semibold rounded-lg border border-slate-300 dark:border-zinc-700 bg-[#F8FAFD] dark:bg-zinc-900/70 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
                   />
                 ) : (
                   <p className="text-sm font-semibold text-slate-900 dark:text-white leading-snug">
@@ -892,7 +916,7 @@ console.log("received poll data front=",poll);
                       value={opt.option}
                       placeholder={`Option ${String.fromCharCode(65 + oIdx)}`}
                       onChange={(e) => updateOptionText(qIdx, oIdx, e.target.value)}
-                      className="flex-1 px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900/70 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+                      className="flex-1 px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-zinc-700 bg-[#F8FAFD] dark:bg-zinc-900/70 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
                     />
                   ) : (
                     <span className="flex-1 text-sm text-slate-700 dark:text-zinc-300">
@@ -913,8 +937,8 @@ console.log("received poll data front=",poll);
                 </div>
               ))}
 
-              {/* Add option (editing mode, max 10) */}
-              {isEditing && localQuestions[qIdx].options.length < 10 && (
+              {/* Add option (editing mode, max 5) */}
+              {isEditing && localQuestions[qIdx].options.length < MAX_OPTIONS && (
                 <button
                   type="button"
                   onClick={() => addOption(qIdx)}
@@ -922,6 +946,11 @@ console.log("received poll data front=",poll);
                 >
                   <Plus size={13} /> Add option
                 </button>
+              )}
+              {isEditing && localQuestions[qIdx].options.length >= MAX_OPTIONS && (
+                <p className="mt-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  Maximum {MAX_OPTIONS} options reached
+                </p>
               )}
             </div>
 
@@ -971,7 +1000,7 @@ console.log("received poll data front=",poll);
       })}
 
       {/* Add another question button at bottom */}
-      {canEdit && editingQIdx === null && (
+      {canEdit && editingQIdx === null && localQuestions.length < MAX_QUESTIONS && (
         <button
           type="button"
           onClick={addQuestion}
@@ -979,6 +1008,11 @@ console.log("received poll data front=",poll);
         >
           <Plus size={16} /> Add another question
         </button>
+      )}
+      {canEdit && editingQIdx === null && localQuestions.length >= MAX_QUESTIONS && (
+        <p className="py-2 text-center text-xs font-medium text-amber-600 dark:text-amber-400">
+          Maximum {MAX_QUESTIONS} questions reached for this poll.
+        </p>
       )}
     </div>
   )
@@ -1062,7 +1096,7 @@ console.log("received poll data front=",poll);
             return (
               <div
                 key={q.questionId || qIdx}
-                className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 p-4"
+                className="rounded-2xl border border-slate-300/80 dark:border-zinc-800 bg-[#EBF0F7] dark:bg-zinc-900/60 p-4"
               >
                 <div className="flex items-start gap-2 mb-4">
                   <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-[11px] font-bold text-blue-600 dark:text-blue-400">
@@ -1130,7 +1164,7 @@ console.log("received poll data front=",poll);
         className="
           relative z-10 w-full max-w-2xl max-h-[92vh] flex flex-col
           rounded-3xl border border-slate-200/60 dark:border-white/10
-          bg-white/85 dark:bg-zinc-900/85
+          bg-[#F4F7FB]/90 dark:bg-zinc-900/85
           backdrop-blur-xl shadow-2xl overflow-hidden
         "
         onClick={(e) => e.stopPropagation()}

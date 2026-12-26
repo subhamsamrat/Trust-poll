@@ -47,7 +47,7 @@ function RouteComponent() {
 
   return (
     <div className="min-h-[calc(100vh-160px)] flex items-center justify-center px-4 py-12">
-      <div className="relative w-full sm:max-w-[420px] p-6 sm:p-8 bg-white dark:bg-[#1a1a1a] rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xl transition-all">
+      <div className="relative w-full sm:max-w-[420px] p-6 sm:p-8 bg-[#F4F7FB] dark:bg-[#1a1a1a] rounded-3xl border border-slate-300/80 dark:border-slate-800 shadow-xl transition-all">
         {/* Close Button */}
         <button
           type="button"
@@ -141,7 +141,7 @@ function RouteComponent() {
             </button>
             <button
               type="button"
-              className="w-full py-2.5 flex flex-row items-center justify-center border border-slate-300 dark:border-slate-700 font-medium rounded-full shadow-sm transition cursor-pointer text-sm mt-3 text-slate-800 dark:text-white bg-white dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700"
+              className="w-full py-2.5 flex flex-row items-center justify-center border border-slate-300 dark:border-slate-700 font-medium rounded-full shadow-sm transition cursor-pointer text-sm mt-3 text-slate-800 dark:text-white bg-[#EBF0F7] dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
             >
               <Icon icon="devicon:google" className="mr-2 text-base" />
               Continue with Google

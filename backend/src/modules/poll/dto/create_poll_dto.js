@@ -24,11 +24,11 @@ class create_poll_dto extends BaseDto{
           })
         )
         .min(2)
-        .max(10),
+        .max(5, "Each question can have at most 5 options"),
       })
     )
     .min(1)
-    .max(10),
+    .max(5, "A poll can have at most 5 questions"),
   })
   .superRefine((data, ctx) => {
     const now = new Date();

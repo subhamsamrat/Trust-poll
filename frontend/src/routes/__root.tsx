@@ -48,7 +48,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <HeadContent />
       </head>
-      <body className="font-sans antialiased [overflow-wrap:anywhere] bg-[#F5F5F5] text-slate-900
+      <body className="font-sans antialiased [overflow-wrap:anywhere] bg-[#E8EEF5] text-slate-900
        dark:bg-[#000000] dark:text-white min-h-screen flex flex-col transition-colors duration-200">
         <SocketProvider>
         <QueryClientProvider client={queryClient}>
@@ -56,7 +56,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
          <Header/>
           <main className="flex-1">{children}</main>
           <Footer/>
-           <ReactQueryDevtools initialIsOpen={false} />
+           {/* <ReactQueryDevtools initialIsOpen={false} /> */}
             <Toast.Provider placement="top" />
         </ThemeProvider>
         </QueryClientProvider>

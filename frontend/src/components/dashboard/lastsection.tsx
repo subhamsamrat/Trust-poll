@@ -16,6 +16,7 @@ import {
 import { useEffect, useMemo, useState } from "react"
 import { QRCodeSVG } from "qrcode.react"
 import { IoIosSearch } from "react-icons/io"
+import { toast } from "@heroui/react"
 import CreatePoll from "#/components/polls/createPoll"
 import ViewPoll, { type PollDetail } from "#/components/polls/viewPoll"
 import type { PollItem, ShareModalProps } from "#/types/dashboard.type"
@@ -83,7 +84,7 @@ function ShareModal({ poll, isOpen, onClose }: ShareModalProps) {
       <div className="absolute inset-0 bg-black/50 backdrop-blur-md" />
 
       <div
-        className="relative z-10 w-full max-w-sm rounded-3xl border border-slate-200/60 dark:border-white/10 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-2xl p-6 transition-all"
+        className="relative z-10 w-full max-w-sm rounded-3xl border border-slate-300/80 dark:border-white/10 bg-[#F4F7FB]/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-2xl p-6 transition-all"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
@@ -223,6 +224,8 @@ export const getPollStatus = (
 
 // ─── Component ─────────────────────────────────────────────────────────────────
 
+const MAX_POLLS_PER_USER = 5
+
 const Lastsection = () => {
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'scheduled' | 'closed'>('all')
@@ -305,6 +308,18 @@ const Lastsection = () => {
     })
   }, [polls, searchQuery, statusFilter])
 
+  const hasReachedPollLimit = polls.length >= MAX_POLLS_PER_USER
+
+  const handleOpenCreatePoll = () => {
+    if (hasReachedPollLimit) {
+      toast.warning(
+        `You have reached the maximum limit of ${MAX_POLLS_PER_USER} polls. Delete an existing poll to create a new one.`,
+      )
+      return
+    }
+    setIsCreatePollOpen(true)
+  }
+
   return (
     <>
       {/* Modals */}
@@ -312,6 +327,7 @@ const Lastsection = () => {
         isOpen={isCreatePollOpen}
         onClose={() => setIsCreatePollOpen(false)}
         creatorId={userAuth?.user?.id || ""}
+        pollCount={polls.length}
       />
       <ViewPoll
         isOpen={isViewPollOpen}
@@ -324,7 +340,7 @@ const Lastsection = () => {
         poll={sharePoll}
       />
 
-      <div className="rounded-3xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 sm:p-6 shadow-sm transition-colors">
+      <div className="rounded-3xl border border-slate-300/80 dark:border-zinc-800 bg-[#F4F7FB] dark:bg-zinc-900 p-4 sm:p-6 shadow-sm transition-colors">
         {/* Header Controls: Title, Search, and Action */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
           <div className="flex items-center gap-3">
@@ -338,6 +354,16 @@ const Lastsection = () => {
             </div>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
               {filteredPolls.length}
+            </span>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                hasReachedPollLimit
+                  ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
+                  : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 border-slate-200 dark:border-zinc-700'
+              }`}
+              title="Maximum polls per user"
+            >
+              {polls.length}/{MAX_POLLS_PER_USER}
             </span>
           </div>
 
@@ -368,8 +394,12 @@ const Lastsection = () => {
 
             <button
               type="button"
-              onClick={() => setIsCreatePollOpen(true)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-semibold text-sm shadow-sm transition hover:shadow cursor-pointer shrink-0"
+              onClick={handleOpenCreatePoll}
+              className={`inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl font-semibold text-sm shadow-sm transition shrink-0 cursor-pointer ${
+                hasReachedPollLimit
+                  ? 'bg-slate-200 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 hover:bg-slate-300 dark:hover:bg-zinc-700'
+                  : 'bg-blue-600 hover:bg-blue-700 active:scale-95 text-white hover:shadow'
+              }`}
             >
               <Plus size={18} />
               <span>Create Poll</span>

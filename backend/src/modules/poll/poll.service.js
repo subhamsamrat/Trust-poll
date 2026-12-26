@@ -12,10 +12,25 @@ import { getIO } from "../../socket/socket.js";
 import { dashboardRoom } from "../../common/utils/socket.helper.js";
 
 
+const MAX_POLLS_PER_USER = 5;
+const MAX_QUESTIONS_PER_POLL = 5;
+const MAX_OPTIONS_PER_QUESTION = 5;
+
 //create poll
 export const create_poll = async ({ body, created_by }) => {
   const io = getIO();
   const newPoll = await db.transaction(async (tx) => {
+    const existingPolls = await tx
+      .select({ id: pollTable.id })
+      .from(pollTable)
+      .where(eq(pollTable.creatorId, created_by));
+
+    if (existingPolls.length >= MAX_POLLS_PER_USER) {
+      throw Api_error.badrequest(
+        `You have reached the maximum limit of ${MAX_POLLS_PER_USER} polls. Delete an existing poll to create a new one.`,
+      );
+    }
+
     const [poll] = await tx
       .insert(pollTable)
       .values({
@@ -74,11 +89,14 @@ export const delete_poll = async (pollId) => {
   if (!isExist) {
     throw Api_error.notFound("poll does not exist");
   }
-  const [deletedPoll] = await db
-    .delete(pollTable)
-    .where(eq(pollTable.id, isExist.id))
-    .returning({ id: pollTable.id });
-  if (deletedPoll.id) {
+  const [deletedPoll] = await db.transaction(async (tx) => {
+    await tx.delete(answerTable).where(eq(answerTable.pollId, isExist.id));
+    return tx
+      .delete(pollTable)
+      .where(eq(pollTable.id, isExist.id))
+      .returning({ id: pollTable.id });
+  });
+  if (deletedPoll?.id) {
     //broadcast Live_Data
      try {
     if (io) {
@@ -110,23 +128,33 @@ export const update_poll = async (pollId, user, body) => {
   // If questions are being updated, ensure poll doesn't have answers/votes already
   if (body.questions !== undefined) {
     if (!Array.isArray(body.questions) || body.questions.length === 0) {
-      throw Api_error.badRequest("Poll must have at least one question");
+      throw Api_error.badrequest("Poll must have at least one question");
+    }
+    if (body.questions.length > MAX_QUESTIONS_PER_POLL) {
+      throw Api_error.badrequest(
+        `A poll can have a maximum of ${MAX_QUESTIONS_PER_POLL} questions`,
+      );
     }
 
     // Validate questions and options structure
     for (const q of body.questions) {
       const qText = (q.question || q.text || "").trim();
       if (!qText) {
-        throw Api_error.badRequest("Question text cannot be empty");
+        throw Api_error.badrequest("Question text cannot be empty");
       }
       const options = Array.isArray(q.options) ? q.options : [];
       if (options.length < 2) {
-        throw Api_error.badRequest("Each question must have at least two options");
+        throw Api_error.badrequest("Each question must have at least two options");
+      }
+      if (options.length > MAX_OPTIONS_PER_QUESTION) {
+        throw Api_error.badrequest(
+          `Each question can have a maximum of ${MAX_OPTIONS_PER_QUESTION} options`,
+        );
       }
       for (const o of options) {
         const oText = (o.option ?? o.text ?? "").trim();
         if (!oText) {
-          throw Api_error.badRequest("Option text cannot be empty");
+          throw Api_error.badrequest("Option text cannot be empty");
         }
       }
     }

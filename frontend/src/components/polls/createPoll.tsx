@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useForm, useFieldArray } from 'react-hook-form'
-import { X, Plus, Trash2, ChevronDown, ListChecks, Loader2, Info } from 'lucide-react'
+import { X, Plus, Trash2, ChevronDown, ListChecks, Loader2, Info, AlertCircle } from 'lucide-react'
 import { toast } from '@heroui/react'
 import { useCreatePollApi } from '#/hooks/dashboard.hook'
 
@@ -29,7 +29,14 @@ interface CreatePollProps {
   isOpen: boolean
   onClose: () => void
   creatorId: string
+  pollCount?: number
 }
+
+// ─── Limits ───────────────────────────────────────────────────────────────────
+
+const MAX_POLLS = 5
+const MAX_QUESTIONS = 5
+const MAX_OPTIONS = 5
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 
@@ -41,7 +48,8 @@ const toLocalDatetimeValue = (date: Date) => {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
+const CreatePoll = ({ isOpen, onClose, creatorId, pollCount = 0 }: CreatePollProps) => {
+  const hasReachedPollLimit = pollCount >= MAX_POLLS
   const now = new Date()
   const defaultExpiry = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000) // +7 days
 
@@ -244,6 +252,19 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
   }, [isOpen])
 
   const onSubmit = async (data: CreatePollFormValues) => {
+    if (hasReachedPollLimit) {
+      toast.warning(`You have reached the maximum limit of ${MAX_POLLS} polls. Delete an existing poll to create a new one.`)
+      return
+    }
+    if (data.questions.length > MAX_QUESTIONS) {
+      toast.warning(`A poll can have a maximum of ${MAX_QUESTIONS} questions.`)
+      return
+    }
+    if (data.questions.some((q) => q.options.length > MAX_OPTIONS)) {
+      toast.warning(`Each question can have a maximum of ${MAX_OPTIONS} options.`)
+      return
+    }
+
     console.log("raw Data=",data);
     
     const payload = {
@@ -288,7 +309,7 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
         className="
           relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto
           rounded-3xl border border-slate-200/60 dark:border-white/10
-          bg-white/80 dark:bg-zinc-900/80
+          bg-[#F4F7FB]/90 dark:bg-zinc-900/80
           backdrop-blur-xl shadow-2xl
           p-6 sm:p-8
         "
@@ -317,6 +338,15 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+
+          {hasReachedPollLimit && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-300">
+              <AlertCircle size={16} className="shrink-0 mt-0.5 text-amber-500" />
+              <span>
+                You have reached the maximum limit of <strong>{MAX_POLLS} polls</strong>. Please delete an existing poll before creating a new one.
+              </span>
+            </div>
+          )}
 
           {/* ── Title ── */}
           <div>
@@ -473,7 +503,7 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
                 popover="hint"
                 onMouseEnter={clearInfoCloseTimer}
                 onMouseLeave={scheduleCloseInfoPopover}
-                className="poll-info-tooltip w-max max-w-[240px] rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-xs font-medium leading-relaxed text-slate-700 dark:text-zinc-200 shadow-lg"
+                className="poll-info-tooltip w-max max-w-[240px] rounded-xl border border-slate-300 dark:border-zinc-700 bg-[#F4F7FB] dark:bg-zinc-900 px-3 py-2 text-xs font-medium leading-relaxed text-slate-700 dark:text-zinc-200 shadow-lg"
               >
                 When Published is turned on, users can receive instant live results after submitting their vote.
               </div>
@@ -485,9 +515,11 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
             <div className="flex items-center justify-between mb-3">
               <label className="text-sm font-semibold text-slate-700 dark:text-zinc-300">
                 Questions <span className="text-red-500">*</span>
-                <span className="ml-2 text-xs font-normal text-slate-400 dark:text-zinc-500">(1–10)</span>
+                <span className="ml-2 text-xs font-normal text-slate-400 dark:text-zinc-500">
+                  ({questionFields.length}/{MAX_QUESTIONS})
+                </span>
               </label>
-              {questionFields.length < 10 && (
+              {questionFields.length < MAX_QUESTIONS ? (
                 <button
                   type="button"
                   onClick={() => appendQuestion({ question: '', options: [{ text: '' }, { text: '' }] })}
@@ -496,6 +528,11 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
                   <Plus size={14} />
                   Add Question
                 </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-semibold">
+                  <AlertCircle size={13} />
+                  Max {MAX_QUESTIONS} questions reached
+                </span>
               )}
             </div>
 
@@ -526,7 +563,7 @@ const CreatePoll = ({ isOpen, onClose, creatorId }: CreatePollProps) => {
             </button>
             <button
               type="submit"
-              disabled={isLoading}
+              disabled={isLoading || hasReachedPollLimit}
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-700 active:scale-95 text-white shadow-sm transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {isLoading ? (
@@ -593,8 +630,8 @@ const QuestionBlock = ({ qIndex, control, register, errors, canRemove, onRemove 
         })}
         className="
           w-full px-3.5 py-2.5 text-sm rounded-xl mb-3
-          border border-slate-200 dark:border-zinc-700
-          bg-white dark:bg-zinc-900/60
+          border border-slate-300 dark:border-zinc-700
+          bg-[#F8FAFD] dark:bg-zinc-900/60
           text-slate-900 dark:text-white
           placeholder-slate-400 dark:placeholder-zinc-500
           focus:outline-none focus:ring-2 focus:ring-blue-500 transition
@@ -607,7 +644,7 @@ const QuestionBlock = ({ qIndex, control, register, errors, canRemove, onRemove 
       {/* Options */}
       <div className="space-y-2">
         <p className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
-          Options <span className="font-normal">(2–10)</span>
+          Options <span className="font-normal">({optionFields.length}/{MAX_OPTIONS})</span>
         </p>
 
         {optionFields.map((oField, oIndex) => (
@@ -625,8 +662,8 @@ const QuestionBlock = ({ qIndex, control, register, errors, canRemove, onRemove 
               })}
               className="
                 flex-1 px-3 py-2 text-sm rounded-xl
-                border border-slate-200 dark:border-zinc-700
-                bg-white dark:bg-zinc-900/60
+                border border-slate-300 dark:border-zinc-700
+                bg-[#F8FAFD] dark:bg-zinc-900/60
                 text-slate-900 dark:text-white
                 placeholder-slate-400 dark:placeholder-zinc-500
                 focus:outline-none focus:ring-2 focus:ring-blue-500 transition
@@ -650,7 +687,7 @@ const QuestionBlock = ({ qIndex, control, register, errors, canRemove, onRemove 
           <p className="text-xs text-red-500">All option fields are required</p>
         )}
 
-        {optionFields.length < 10 && (
+        {optionFields.length < MAX_OPTIONS ? (
           <button
             type="button"
             onClick={() => appendOption({ text: '' })}
@@ -659,6 +696,11 @@ const QuestionBlock = ({ qIndex, control, register, errors, canRemove, onRemove 
             <Plus size={13} />
             Add Option
           </button>
+        ) : (
+          <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+            <AlertCircle size={12} />
+            Maximum {MAX_OPTIONS} options reached
+          </p>
         )}
       </div>
     </div>

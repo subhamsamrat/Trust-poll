@@ -29,7 +29,7 @@ const TopPollTooltip = ({ active, payload }: any) => {
   const poll = payload[0].payload
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-3 shadow-xl">
+    <div className="rounded-2xl border border-slate-300/80 dark:border-zinc-700 bg-[#F4F7FB] dark:bg-zinc-900 px-4 py-3 shadow-xl">
       <p className="mb-2 text-sm font-semibold text-slate-900 dark:text-white">
         {poll.title}
       </p>
@@ -48,7 +48,7 @@ const CustomTooltip = ({ active, payload, label }: CustomTooltipProps) => {
   if (active && payload && payload.length) {
     const fullTitle = payload[0]?.payload?.fullTitle  
     return (
-      <div className="rounded-2xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-3 shadow-xl backdrop-blur-md">
+      <div className="rounded-2xl border border-slate-300/80 dark:border-zinc-700 bg-[#F4F7FB] dark:bg-zinc-900 px-4 py-3 shadow-xl backdrop-blur-md">
         {fullTitle && (
           <p className="text-xs font-bold text-slate-800 dark:text-zinc-200 mb-2 border-b border-slate-100 dark:border-zinc-800 pb-1.5">
             {fullTitle}
@@ -126,8 +126,8 @@ const Charts1 = ({
     return (
       <section className="mt-8 px-4 sm:px-6 pb-8">
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          <div className="h-[430px] rounded-3xl bg-white dark:bg-zinc-900 p-6 shadow-xl border border-zinc-300 dark:border-zinc-700 animate-pulse" />
-          <div className="h-[430px] rounded-3xl bg-white dark:bg-zinc-900 p-6 shadow-xl border border-zinc-300 dark:border-zinc-700 animate-pulse" />
+          <div className="h-[430px] rounded-3xl bg-[#F4F7FB] dark:bg-zinc-900 p-6 shadow-xl border border-slate-300/80 dark:border-zinc-700 animate-pulse" />
+          <div className="h-[430px] rounded-3xl bg-[#F4F7FB] dark:bg-zinc-900 p-6 shadow-xl border border-slate-300/80 dark:border-zinc-700 animate-pulse" />
         </div>
       </section>
     )
@@ -138,7 +138,7 @@ const Charts1 = ({
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         {/* ================= Voting Activity ================= */}
 
-        <div className="rounded-3xl bg-white dark:bg-zinc-900 p-4 sm:p-6 shadow-xl border border-zinc-300 dark:border-zinc-700">
+        <div className="rounded-3xl bg-[#F4F7FB] dark:bg-zinc-900 p-4 sm:p-6 shadow-xl border border-slate-300/80 dark:border-zinc-700">
           <div className="mb-6 flex items-center justify-between">
             <div>
               <h2 className="text-xl font-semibold text-slate-900 dark:text-white">
@@ -293,7 +293,7 @@ const Charts1 = ({
 
         {/* ================= Top Performing Polls ================= */}
 
-        <div className="rounded-3xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-4 sm:p-6 shadow-xl">
+        <div className="rounded-3xl border border-slate-300/80 dark:border-zinc-700 bg-[#F4F7FB] dark:bg-zinc-900 p-4 sm:p-6 shadow-xl">
           <div className="mb-6 flex items-center justify-between">
             <div>
               <h2 className="text-xl font-semibold text-slate-900 dark:text-white">

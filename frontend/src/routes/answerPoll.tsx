@@ -199,14 +199,22 @@ function QRCodeImage({ url, size = 180 }: { url: string; size?: number }) {
 
 // ─── Countdown block ──────────────────────────────────────────────────────────
 
-function CountdownBlock({ expiresAt }: { expiresAt: string }) {
+function CountdownBlock({
+  expiresAt,
+  label = 'remaining',
+  expiredMessage = 'This poll has expired',
+}: {
+  expiresAt: string
+  label?: string
+  expiredMessage?: string
+}) {
   const { days, hours, minutes, seconds, expired } = useCountdown(expiresAt)
 
   if (expired) {
     return (
       <div className="flex items-center gap-2 justify-center text-amber-500 text-sm font-semibold">
         <AlertCircle size={16} />
-        This poll has expired
+        {expiredMessage}
       </div>
     )
   }
@@ -227,7 +235,7 @@ function CountdownBlock({ expiresAt }: { expiresAt: string }) {
         <span className="text-slate-400">:</span>
         <TimeUnit value={seconds} label="s" />
       </div>
-      <span className="text-xs text-slate-400 dark:text-zinc-500">remaining</span>
+      <span className="text-xs text-slate-400 dark:text-zinc-500">{label}</span>
     </div>
   )
 }
@@ -351,7 +359,7 @@ function SharePanel({ url, show, onClose }: { url: string; show: boolean; onClos
       <div className="absolute inset-0 bg-black/50 backdrop-blur-md" />
 
       <div
-        className="relative z-10 w-full max-w-sm rounded-3xl border border-slate-200/60 dark:border-white/10 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-2xl p-6"
+        className="relative z-10 w-full max-w-sm rounded-3xl border border-slate-300/80 dark:border-white/10 bg-[#F4F7FB]/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-2xl p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">
@@ -607,6 +615,31 @@ export default function AnswerPoll() {
     }
   }, [poll?.id])
 
+  // Automatically transition a scheduled poll once startsAt is reached
+  useEffect(() => {
+    if (!poll?.startsAt || poll.status !== 'scheduled') return
+    const targetMs = new Date(poll.startsAt).getTime()
+    if (Number.isNaN(targetMs)) return
+
+    const MAX_TIMEOUT = 2_147_483_647
+    let timerId: number | undefined
+
+    const schedule = () => {
+      const remaining = targetMs - Date.now()
+      if (remaining <= 0) {
+        const nextStatus = derivePollStatus(poll.startsAt, poll.expiresAt)
+        setPoll((prev) => (prev ? { ...prev, status: nextStatus } : prev))
+        return
+      }
+      timerId = window.setTimeout(schedule, Math.min(remaining, MAX_TIMEOUT))
+    }
+
+    schedule()
+    return () => {
+      if (timerId !== undefined) window.clearTimeout(timerId)
+    }
+  }, [poll?.startsAt, poll?.expiresAt, poll?.status])
+
   const countdown = useCountdown(poll?.expiresAt ?? new Date(Date.now() + 86400000).toISOString())
 
   const isExpiredOrClosed = poll ? countdown.expired || poll.status === 'closed' : false
@@ -678,7 +711,7 @@ export default function AnswerPoll() {
   if (authRequired) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4">
-        <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 text-center shadow-sm">
+        <div className="w-full max-w-md rounded-3xl border border-slate-300/80 dark:border-zinc-800 bg-[#F4F7FB] dark:bg-zinc-900 p-8 text-center shadow-sm">
           <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-blue-500/10 text-blue-600 dark:text-blue-400 mx-auto mb-5">
             <ShieldCheck size={30} />
           </div>
@@ -733,7 +766,7 @@ export default function AnswerPoll() {
 
     return (
       <div className="min-h-screen flex items-center justify-center px-4">
-        <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 text-center shadow-sm">
+        <div className="w-full max-w-md rounded-3xl border border-slate-300/80 dark:border-zinc-800 bg-[#F4F7FB] dark:bg-zinc-900 p-8 text-center shadow-sm">
           <div className={`flex h-16 w-16 items-center justify-center rounded-3xl mx-auto mb-5 ${iconBg}`}>
             {icon}
           </div>
@@ -773,7 +806,13 @@ export default function AnswerPoll() {
             </span>
             .
           </p>
-          {poll.startsAt && <CountdownBlock expiresAt={poll.startsAt} />}
+          {poll.startsAt && (
+            <CountdownBlock
+              expiresAt={poll.startsAt}
+              label="until start"
+              expiredMessage="Starting poll…"
+            />
+          )}
           <button
             type="button"
             onClick={() => setShowShare(true)}
@@ -801,7 +840,7 @@ export default function AnswerPoll() {
       <div className="min-h-screen py-10 px-4">
         <div className="w-full max-w-2xl mx-auto space-y-6">
           {/* ── Poll header card ── */}
-          <div className="rounded-3xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 shadow-sm">
+          <div className="rounded-3xl border border-slate-300/80 dark:border-zinc-800 bg-[#F4F7FB] dark:bg-zinc-900 p-6 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-2 flex-wrap">
                 <span
@@ -917,7 +956,7 @@ export default function AnswerPoll() {
               </div>
 
               {isLoadingResults && !liveResults ? (
-                <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 flex flex-col items-center gap-3 text-slate-500 dark:text-zinc-400">
+                <div className="rounded-2xl border border-slate-300/80 dark:border-zinc-800 bg-[#F4F7FB] dark:bg-zinc-900 p-8 flex flex-col items-center gap-3 text-slate-600 dark:text-zinc-400">
                   <Loader2 size={24} className="animate-spin text-blue-500" />
                   <p className="text-sm font-medium">Loading live results…</p>
                 </div>
@@ -943,7 +982,7 @@ export default function AnswerPoll() {
                     return (
                       <div
                         key={q.questionId}
-                        className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 shadow-sm"
+                        className="rounded-2xl border border-slate-300/80 dark:border-zinc-800 bg-[#F4F7FB] dark:bg-zinc-900 p-5 shadow-sm"
                       >
                         <div className="flex items-start gap-2 mb-4">
                           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-[11px] font-bold text-blue-600 dark:text-blue-400 mt-0.5">
@@ -974,7 +1013,7 @@ export default function AnswerPoll() {
                   })}
                 </div>
               ) : (
-                <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 text-center shadow-sm">
+                <div className="rounded-2xl border border-slate-300/80 dark:border-zinc-800 bg-[#F4F7FB] dark:bg-zinc-900 p-8 text-center shadow-sm">
                   <div className="flex h-14 w-14 items-center justify-center rounded-3xl bg-slate-100 dark:bg-zinc-800 text-slate-400 dark:text-zinc-500 mx-auto mb-4">
                     <Lock size={24} />
                   </div>
@@ -1033,7 +1072,7 @@ export default function AnswerPoll() {
                   return (
                     <div
                       key={q.questionId}
-                      className={`rounded-2xl border bg-white dark:bg-zinc-900 p-5 shadow-sm transition-all ${
+                      className={`rounded-2xl border bg-[#F4F7FB] dark:bg-zinc-900 p-5 shadow-sm transition-all ${
                         answered
                           ? 'border-blue-300 dark:border-blue-500/40'
                           : 'border-slate-200 dark:border-zinc-800'
