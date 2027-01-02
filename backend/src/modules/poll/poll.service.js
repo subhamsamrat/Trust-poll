@@ -486,7 +486,7 @@ export const get_poll_detail = async (pollId, req) => {
   const now = new Date();
 
   if (poll.startsAt > now) {
-    throw Api_error.badRequest("Poll has not started yet");
+    throw Api_error.badrequest("Poll has not started yet");
   }
 
   if (poll.expiresAt < now) {

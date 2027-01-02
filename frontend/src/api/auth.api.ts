@@ -16,6 +16,12 @@ export const loginApi = async (loginData: LoginFormInputs) => {
     return response.data;
 }
 
+// Google Login Api
+export const googleLoginApi = async (code: string) => {
+  const response = await axiosClient.post('/auth/google', { code })
+  return response.data
+}
+
 //Get Current User Api
 export const getMeApi = async () => {
     const response = await axiosClient.get('/auth/me');

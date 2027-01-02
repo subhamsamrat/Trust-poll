@@ -33,7 +33,7 @@ app.get('/', (req, res) => {
     message: 'Welcome to Trust Poll'
   });
 });
-
+ 
 app.use('/api/auth', auth_router); 
 app.use('/api/poll', poll_router);
 //app.use('/api/poll/answer',);

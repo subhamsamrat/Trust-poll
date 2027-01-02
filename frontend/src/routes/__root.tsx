@@ -8,13 +8,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { Toast } from "@heroui/react";
 import { SocketProvider } from '../socket/socketProvider'
+import { GoogleOAuthProvider } from '@react-oauth/google'
 
 import appCss from '../styles.css?url'
 
+ const queryClient = new QueryClient()
 
-  const queryClient = new QueryClient()
+ const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || ''
 
-const THEME_INIT_SCRIPT = `(function(){try{var stored=window.localStorage.getItem('theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'auto';var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`
+const THEME_INIT_SCRIPT = `(function(){try{var stored=window.localStorage.getItem('theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'auto';var
+ prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`
 
 export const Route = createRootRoute({
   head: () => ({
@@ -50,6 +53,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       </head>
       <body className="font-sans antialiased [overflow-wrap:anywhere] bg-[#E8EEF5] text-slate-900
        dark:bg-[#000000] dark:text-white min-h-screen flex flex-col transition-colors duration-200">
+        <GoogleOAuthProvider clientId={googleClientId}>
         <SocketProvider>
         <QueryClientProvider client={queryClient}>
         <ThemeProvider>
@@ -61,6 +65,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         </ThemeProvider>
         </QueryClientProvider>
         </SocketProvider>
+        </GoogleOAuthProvider>
         <Scripts />
       </body>
     </html>

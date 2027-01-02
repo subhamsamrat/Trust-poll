@@ -5,7 +5,9 @@ import { useForm, type SubmitHandler } from 'react-hook-form'
 import { Icon } from '@iconify/react'
 import { X } from 'lucide-react'
 import type {LoginFormInputs} from '../../types/auth.type.ts'
-import {useLoginUser} from '../../hooks/auth.hook.ts'
+import {useGoogleLoginUser, useLoginUser} from '../../hooks/auth.hook.ts'
+import { useGoogleLogin } from '@react-oauth/google'
+import { toast } from '@heroui/react'
 
 
 
@@ -41,6 +43,17 @@ function RouteComponent() {
   }, [])
 
   const loginApi=useLoginUser()
+  const googleLoginMutation = useGoogleLoginUser()
+
+  const handleGoogleLogin = useGoogleLogin({
+    flow: 'auth-code',
+    onSuccess: (tokenResponse) => {
+      googleLoginMutation.mutate(tokenResponse.code)
+    },
+    onError: () => {
+      toast.danger('Google sign-in failed. Please try again.')
+    },
+  })
 
   const onSubmit: SubmitHandler<LoginFormInputs> = (data) => {
    // console.log('Login Form Data:', data)
@@ -127,10 +140,12 @@ function RouteComponent() {
             </button>
             <button
               type="button"
-              className="w-full py-2.5 flex flex-row items-center justify-center border border-slate-300 dark:border-slate-700 font-medium rounded-full shadow-sm transition cursor-pointer text-sm mt-3 text-slate-800 dark:text-white bg-[#EBF0F7] dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+              onClick={() => handleGoogleLogin()}
+              disabled={googleLoginMutation.isPending}
+              className="w-full py-2.5 flex flex-row items-center justify-center border border-slate-300 dark:border-slate-700 font-medium rounded-full shadow-sm transition cursor-pointer text-sm mt-3 text-slate-800 dark:text-white bg-[#EBF0F7] dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 disabled:opacity-60"
             >
               <Icon icon="devicon:google" className="mr-2 text-base" />
-              Continue with Google
+              {googleLoginMutation.isPending ? 'Signing in...' : 'Continue with Google'}
             </button>
           </div>
         </form>

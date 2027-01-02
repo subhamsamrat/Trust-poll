@@ -40,6 +40,20 @@ export const login = async (req, res, next) => {
   }
 };
 
+//google login
+export const googleLogin= async (req,res,next)=>{
+  try {
+    const { user, accessToken, refreshToken }=await authService.googleLogin(req.body.code);
+    res.cookie("refreshToken", refreshToken, COOKIE_OPTIONS);
+
+    Api_response.ok(res, "User logged in successfully", { user, accessToken });
+  } catch (error) {
+    console.log("error in google login",error);
+    
+    return next(error)
+  }
+}
+
 //refresh token
 export const refreshToken = async (req, res, next) => {
   try {

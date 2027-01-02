@@ -4,7 +4,7 @@ import {pollTable} from "./poll.schema.js";
 import { questionTable } from "./question.schema.js";
 import { visitorTable } from "./visitor.schema.js";
 import { optionTable } from "./option.schema.js";
-
+ 
 export const answerTable=pgTable("answerTable",{
    id:uuid("id").primaryKey().defaultRandom(),
    verifiedUser:uuid("verified_user").references(()=>usersTable.id,{onDelete:"cascade"}),
